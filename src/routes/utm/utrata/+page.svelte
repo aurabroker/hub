@@ -20,6 +20,8 @@
 	// przeglądarka, brak uprawnień) — wtedy próbujemy starej drogi, a na końcu
 	// zaznaczamy adres, żeby dało się go skopiować palcem.
 	let feedback = $state<{ key: string; ok: boolean } | null>(null);
+	/** Tekst dla czytników ekranu — etykieta przycisku zmienia się bez ogłoszenia. */
+	let announcement = $state('');
 	let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
 
 	async function copy(value: string, key: string, elementId: string) {
@@ -36,8 +38,12 @@
 		if (!ok) selectElement(elementId);
 
 		feedback = { key, ok };
+		announcement = ok ? 'Skopiowano adres' : 'Adres zaznaczony — skopiuj go ręcznie';
 		clearTimeout(feedbackTimer);
-		feedbackTimer = setTimeout(() => (feedback = null), ok ? 2000 : 6000);
+		feedbackTimer = setTimeout(() => {
+			feedback = null;
+			announcement = '';
+		}, ok ? 2000 : 6000);
 	}
 
 	function legacyCopy(value: string): boolean {
@@ -46,6 +52,9 @@
 		area.setAttribute('readonly', '');
 		area.style.position = 'fixed';
 		area.style.opacity = '0';
+		// Zaznaczenie zabiera fokus — oddajemy go potem przyciskowi, inaczej
+		// klawiatura i czytnik ekranu lądują na początku długiej strony.
+		const previous = document.activeElement as HTMLElement | null;
 		document.body.appendChild(area);
 		area.select();
 		area.setSelectionRange(0, value.length);
@@ -56,6 +65,7 @@
 			ok = false;
 		}
 		area.remove();
+		previous?.focus({ preventScroll: true });
 		return ok;
 	}
 
@@ -106,9 +116,12 @@
 <h1 class="page-title">Linki Utrata Dochodu</h1>
 <p class="page-subtitle">
 	Kopiuj link, który pasuje do miejsca, w które go wklejasz — wtedy raport pokaże, skąd przyszli
-	ludzie. Do posta na konkretny temat zrób osobny link z wariantem
+	ludzie. Krótki link sam przekierowuje na stronę z parametrami UTM i liczy kliknięcia, więc
+	wklejaj krótki. Do posta na konkretny temat zrób osobny link z wariantem
 	(<span class="mono">utm_content</span>) w <a href="/utm">generatorze</a>.
 </p>
+
+<div class="sr-only" aria-live="polite">{announcement}</div>
 
 {#if form?.error}
 	<div class="alert alert-error">{form.error}</div>
@@ -150,34 +163,42 @@
 </nav>
 
 {#snippet linkBody(link: BrandLinkRow, print: boolean)}
+	{#if print}
+		<!-- Druk: kod QR jest głównym produktem, adres i kopiowanie schodzą niżej. -->
+		<img class="ul-qr" src={qrUrl(link, 320)} alt="Kod QR — {link.label}" width="160" height="160" />
+		<div class="ul-actions">
+			<button class="btn btn-primary ul-tap ul-copy" type="button" onclick={() => downloadPng(link)}>
+				Pobierz kod QR (PNG — obrazek)
+			</button>
+			<a class="btn btn-ghost ul-tap ul-copy" href="{qrUrl(link)}&pobierz=1" download>
+				SVG (do drukarni)
+			</a>
+		</div>
+	{/if}
 	<div class="ul-url mono" id="url-{link.id}">{link.copy_short}</div>
 	<div class="ul-actions">
 		<button
-			class="btn btn-primary ul-tap ul-copy"
+			class="btn ul-tap ul-copy"
+			class:btn-primary={!print}
+			class:btn-ghost={print}
 			type="button"
 			onclick={() => copy(link.copy_short, 's' + link.id, 'url-' + link.id)}
 		>
 			{copyLabel('s' + link.id, '⧉ Kopiuj')}
 		</button>
-		{#if print}
-			<a class="btn btn-primary ul-tap" href="{qrUrl(link)}&pobierz=1" download>Pobierz kod QR (SVG)</a>
-			<button class="btn btn-ghost ul-tap" type="button" onclick={() => downloadPng(link)}>PNG</button>
-		{:else}
+		{#if !print}
 			<a class="btn btn-ghost ul-tap" href="{qrUrl(link)}&pobierz=1" download>▦ Kod QR</a>
 		{/if}
 	</div>
-	{#if print}
-		<img class="ul-qr" src={qrUrl(link, 320)} alt="Kod QR — {link.label}" width="160" height="160" />
-	{/if}
 	<details class="ul-full">
-		<summary>Pełny adres z UTM</summary>
+		<summary>Długi adres z UTM (bez licznika kliknięć)</summary>
 		<div class="ul-url ul-url-full mono" id="full-{link.id}">{link.final_url}</div>
 		<button
 			class="btn btn-ghost ul-tap"
 			type="button"
 			onclick={() => copy(link.final_url, 'f' + link.id, 'full-' + link.id)}
 		>
-			{copyLabel('f' + link.id, '⧉ Kopiuj pełny adres')}
+			{copyLabel('f' + link.id, '⧉ Kopiuj długi adres')}
 		</button>
 	</details>
 	<div class="ul-clicks faint">
@@ -190,7 +211,7 @@
 		<h2 class="ul-group-title">{group.name}</h2>
 		<ul class="ul-list">
 			{#each group.items as item (item.def.slug)}
-				<li class="ul-item" class:ul-inactive={item.status !== 'ok'}>
+				<li class="ul-item">
 					<div class="ul-head">
 						<strong>{item.def.label}</strong>
 						<span class="ul-hint">{item.def.hint}</span>
@@ -198,15 +219,22 @@
 					{#if item.status === 'ok'}
 						{@render linkBody(item.link, group.name === PRINT_GROUP)}
 					{:else}
-						<div class="ul-url mono">{shortLinkUrl(data.shortBase, item.def.slug)}</div>
 						<span class="badge badge-muted">{STATUS_LABELS[item.status]}</span>
+						<!-- Bez pola do kopiowania: ten adres dziś nie działa (brakujący daje 404,
+						     zajęty prowadzi do innego serwisu), więc nie ułatwiamy wklejenia go. -->
+						<p class="ul-pending muted">
+							{item.status === 'missing' ? 'Powstanie jako:' : 'Adres z zestawu:'}
+							<span class="mono">{shortLinkUrl(data.shortBase, item.def.slug)}</span>
+						</p>
 						{#if item.status === 'archived'}
-							<span class="faint">
+							<p class="ul-pending muted">
 								Przywróć go w <a href="/utm?archived=1">archiwum generatora</a> — końcówka nie
 								wraca do obiegu jako nowy link.
-							</span>
+							</p>
 						{:else if item.status === 'taken'}
-							<span class="faint">Tę końcówkę ma link innego serwisu.</span>
+							<p class="ul-pending muted">
+								Tę końcówkę ma link innego serwisu — nie wklejaj tego adresu.
+							</p>
 						{/if}
 					{/if}
 				</li>
@@ -263,6 +291,12 @@
 		margin-bottom: var(--space-4);
 	}
 
+	/* Skok z przycisków grup nie może chować nagłówka pod przyklejonym paskiem
+	   górnym (64 px, a do 900 px — 56 px). */
+	.ul-group {
+		scroll-margin-top: calc(64px + var(--space-3));
+	}
+
 	.ul-group-title {
 		font-size: 1.125rem;
 		margin-bottom: var(--space-3);
@@ -292,8 +326,15 @@
 		padding-top: 0;
 	}
 
-	.ul-inactive {
-		opacity: 0.55;
+	/* Plakietka w kolumnowym flexie rozciągnęłaby się na całą szerokość. */
+	.ul-item > .badge {
+		align-self: flex-start;
+	}
+
+	.ul-pending {
+		margin: 0;
+		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
 	}
 
 	.ul-head {
@@ -354,6 +395,24 @@
 
 	.ul-clicks {
 		font-variant-numeric: tabular-nums;
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+
+	@media (max-width: 900px) {
+		.ul-group {
+			scroll-margin-top: calc(56px + var(--space-3));
+		}
 	}
 
 	@media (max-width: 560px) {

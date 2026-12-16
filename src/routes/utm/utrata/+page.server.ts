@@ -1,4 +1,4 @@
-import { fail } from '@sveltejs/kit';
+import { error, fail } from '@sveltejs/kit';
 import { adminClient } from '$lib/server/supabase';
 import { shortLinkBaseFor, shortLinkFor } from '$lib/server/utm';
 import { createMissingBrandLinks } from '$lib/server/utm-brand';
@@ -20,13 +20,20 @@ type Destination = ShortBaseDestination & { code: string; name: string };
 export const load: PageServerLoad = async ({ url }) => {
 	const db = adminClient();
 
-	const [{ data: destinationRows }, { data: setSlugRows }] = await Promise.all([
+	const [
+		{ data: destinationRows, error: destinationsError },
+		{ data: setSlugRows, error: setSlugsError }
+	] = await Promise.all([
 		// `*`, a nie lista kolumn: bez migracji short_base zapytanie o tę kolumnę
 		// padłoby, a zakładka ma działać także wtedy (z adresem HUB).
 		db.from('utm_destinations').select('*'),
 		// Wszystkie linki o slugach zestawu — także zarchiwizowane i innych serwisów.
 		db.from('utm_links').select('slug, archived').in('slug', SET_SLUGS)
 	]);
+	// Błąd bazy ma być błędem, a nie pustą listą: z pustych danych wyszłoby
+	// „końcówka zajęta” przy każdej pozycji i zero kliknięć.
+	const queryError = destinationsError ?? setSlugsError;
+	if (queryError) error(500, `Nie udało się wczytać linków: ${queryError.message}`);
 	const destinations = (destinationRows ?? []) as Destination[];
 	const destination = destinations.find((d) => d.code === UTRATA_DESTINATION_CODE) ?? null;
 
@@ -34,26 +41,28 @@ export const load: PageServerLoad = async ({ url }) => {
 	if (destination) {
 		// Linki serwisu: przypisane po destination_id albo wpisane ręcznie (bez
 		// destination_id) i dopasowane po hoście — jak w destinationForLink.
-		const { data: candidates } = await db
+		const { data: candidates, error: linksError } = await db
 			.from('utm_links')
 			.select(LINK_COLUMNS)
 			.eq('archived', false)
 			.or(`destination_id.eq.${destination.id},destination_id.is.null`)
 			.order('created_at', { ascending: false })
 			.limit(LINK_LIMIT);
+		if (linksError) error(500, `Nie udało się wczytać linków: ${linksError.message}`);
 		const links = (candidates ?? []).filter(
 			(link) => destinationForLink(link, destinations)?.id === destination.id
 		);
 
 		const statsById = new Map<string, Record<string, unknown>>();
 		if (links.length) {
-			const { data: stats } = await db
+			const { data: stats, error: statsError } = await db
 				.from('utm_link_stats')
 				.select('link_id, clicks_total, clicks_7d')
 				.in(
 					'link_id',
 					links.map((l) => l.id)
 				);
+			if (statsError) error(500, `Nie udało się wczytać kliknięć: ${statsError.message}`);
 			for (const row of stats ?? []) statsById.set(row.link_id as string, row);
 		}
 
@@ -135,7 +144,9 @@ export const actions: Actions = {
 		return {
 			success: n
 				? `Utworzono ${n} ${linksWord(n)} z zestawu: ${result.created.join(', ')}`
-				: 'Nie było czego tworzyć — wszystkie linki z zestawu już są',
+				: notes.length
+					? 'Nie utworzono żadnego linku — powód niżej'
+					: 'Nie było czego tworzyć — wszystkie linki z zestawu już są',
 			...(notes.length ? { warning: notes.join(' ') } : {})
 		};
 	}

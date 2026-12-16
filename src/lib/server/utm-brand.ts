@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { buildUtmUrl, normalizeUtmParts } from '$lib/utm';
+import { buildUtmUrl, destinationForLink, normalizeUtmParts } from '$lib/utm';
 import {
 	BRAND_SET_NOTES,
 	brandLinkLabel,
@@ -26,7 +26,7 @@ export type CreateMissingResult =
 			created: string[];
 			/** Slug ma zarchiwizowany link — nie tworzymy drugiego pod tym samym adresem. */
 			archived: string[];
-			/** Slug zajęty przez aktywny link (innego serwisu albo dodany w międzyczasie). */
+			/** Slug zajęty przez aktywny link innego serwisu (już w bazie albo dodany w międzyczasie). */
 			taken: string[];
 			/** Taki komplet utm_* ma już inny link serwisu (więz utm_links_params_uniq). */
 			duplicateParams: string[];
@@ -37,12 +37,14 @@ export async function createMissingBrandLinks(
 	db: SupabaseClient,
 	opts: { defs: readonly BrandLinkDef[]; destinationCode: string; userId: string | null }
 ): Promise<CreateMissingResult> {
-	const { data: destination, error: destError } = await db
+	// Wszystkie serwisy, nie tylko docelowy: link ręczny (bez destination_id)
+	// przypisujemy po hoście tak jak w load — destinationForLink.
+	const { data: destRows, error: destError } = await db
 		.from('utm_destinations')
-		.select('id, base_url')
-		.eq('code', opts.destinationCode)
-		.maybeSingle();
+		.select('id, code, base_url');
 	if (destError) return { ok: false, error: destError.message };
+	const destinations = (destRows ?? []) as { id: string; code: string; base_url: string }[];
+	const destination = destinations.find((d) => d.code === opts.destinationCode);
 	if (!destination) {
 		return { ok: false, error: `Nie znaleziono serwisu „${opts.destinationCode}” w słownikach` };
 	}
@@ -51,7 +53,7 @@ export async function createMissingBrandLinks(
 	const slugs = opts.defs.map((d) => d.slug);
 	const { data: existing, error: existingError } = await db
 		.from('utm_links')
-		.select('slug, archived')
+		.select('slug, archived, destination_id, base_url')
 		.in('slug', slugs);
 	// Bez listy istniejących nie wiemy, co jest brakujące — lepiej nie tworzyć nic.
 	if (existingError) return { ok: false, error: existingError.message };
@@ -64,12 +66,24 @@ export async function createMissingBrandLinks(
 		duplicateParams: [] as string[],
 		failed: [] as { slug: string; error: string }[]
 	};
-	const known = new Map((existing ?? []).map((r) => [r.slug as string, Boolean(r.archived)]));
+	const known = new Map(
+		(existing ?? []).map((r) => [
+			r.slug as string,
+			{
+				archived: Boolean(r.archived),
+				ours: destinationForLink(r, destinations)?.id === destination.id
+			}
+		])
+	);
 
 	const baseUrl = destination.base_url as string;
 	for (const def of opts.defs) {
-		if (known.has(def.slug)) {
-			if (known.get(def.slug)) result.archived.push(def.slug);
+		const row = known.get(def.slug);
+		if (row) {
+			// Istniejący link serwisu zostaje; zarchiwizowany i cudzy tylko zgłaszamy —
+			// cudzy slug prowadzi do innego serwisu, więc pozycja zestawu nie działa.
+			if (row.archived) result.archived.push(def.slug);
+			else if (!row.ours) result.taken.push(def.slug);
 			continue;
 		}
 

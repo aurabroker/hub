@@ -64,8 +64,12 @@ describe('strona UTM — Utrata', () => {
 			expect(plain).toContain(`https://hub.utratadochodu.pl/l/${def.slug}`);
 		}
 		// 13 z zestawu + 1 z pozostałych.
-		expect(plain.match(/⧉ Kopiuj(?! pełny)/g)).toHaveLength(14);
-		expect(plain.match(/⧉ Kopiuj pełny adres/g)).toHaveLength(14);
+		expect(plain.match(/⧉ Kopiuj(?! długi)/g)).toHaveLength(14);
+		expect(plain.match(/⧉ Kopiuj długi adres/g)).toHaveLength(14);
+		// Krótki link to ten „z UTM” — wstęp mówi, żeby wklejać właśnie jego.
+		expect(plain).toContain('Krótki link sam przekierowuje na stronę z parametrami UTM');
+		expect(plain).toContain('Długi adres z UTM (bez licznika kliknięć)');
+		expect(html).toContain('aria-live="polite"');
 	});
 
 	it('grupy w kolejności, opis i wskazówka pozycji', () => {
@@ -75,14 +79,25 @@ describe('strona UTM — Utrata', () => {
 		expect(order.every((i) => i > -1)).toBe(true);
 		expect([...order].sort((a, b) => a - b)).toEqual(order);
 		expect(plain).toContain('Strona → Informacje → Witryna');
+		expect(plain).toContain('Link w treści posta lub w komentarzu');
 		expect(plain).toContain('Kliknięcia: 7 dni 1 · łącznie 5');
 	});
 
-	it('kod QR: pobieranie SVG przy każdym linku, przy druku obrazek i przycisk główny', () => {
+	it('kod QR: pobieranie SVG przy każdym linku; przy druku obrazek i pobieranie przed kopiowaniem', () => {
 		expect(html).toContain('href="/utm/qr/id-fb-post?cel=krotki&amp;px=512&amp;pobierz=1"');
-		expect(html).toContain('src="/utm/qr/id-ulotka?cel=krotki&amp;px=320"');
-		expect(plain).toContain('Pobierz kod QR (SVG)');
-		expect(plain.match(/Pobierz kod QR \(SVG\)/g)).toHaveLength(1);
+		expect(html).toContain('href="/utm/qr/id-ulotka?cel=krotki&amp;px=512&amp;pobierz=1"');
+		expect(plain.match(/Pobierz kod QR \(PNG — obrazek\)/g)).toHaveLength(1);
+		expect(plain.match(/SVG \(do drukarni\)/g)).toHaveLength(1);
+
+		const druk = html.slice(html.indexOf('id="grupa-druk"'), html.indexOf('id="pozostale"'));
+		const qrImg = druk.indexOf('src="/utm/qr/id-ulotka?cel=krotki&amp;px=320"');
+		const download = druk.indexOf('Pobierz kod QR (PNG');
+		const copy = druk.indexOf('⧉ Kopiuj');
+		expect(qrImg).toBeGreaterThan(-1);
+		expect(qrImg).toBeLessThan(download);
+		expect(download).toBeLessThan(copy);
+		// Kopiowanie w druku jest drugorzędne, w pozostałych grupach — główne.
+		expect(druk).toMatch(/class="btn ul-tap ul-copy[^"]*btn-ghost[^"]*"[^>]*>\s*⧉ Kopiuj/);
 	});
 
 	it('pozostałe linki z nazwą; bez przycisku tworzenia, gdy komplet', () => {
@@ -92,18 +107,41 @@ describe('strona UTM — Utrata', () => {
 		expect(html).not.toContain('?/createMissing');
 	});
 
-	it('brakujące i zarchiwizowane: wyszarzone, bez kopiowania; przycisk „Utwórz brakujące"', () => {
-		const partial = renderPage({ links: [row('fb-post')], archived: ['fb-dm'] });
+	it('brakujące, zarchiwizowane i zajęte: bez kopiowania i bez pola adresu; przycisk „Utwórz brakujące"', () => {
+		const links = [row('fb-post')];
+		const view = buildBrandSetView({
+			defs: UTRATA_LINKS,
+			links,
+			setSlugRows: [
+				{ slug: 'fb-post', archived: false },
+				{ slug: 'fb-dm', archived: true },
+				{ slug: 'li-bio', archived: false }
+			]
+		});
+		const partial = render(Page, {
+			props: {
+				data: {
+					destination: { name: 'Utrata Dochodu', base_url: 'https://utratadochodu.pl', short_base: 'https://hub.utratadochodu.pl' },
+					shortBase: 'https://hub.utratadochodu.pl',
+					...view
+				},
+				form: null
+			} as never
+		}).body;
 		const p = text(partial);
 
 		expect(partial).toContain('action="?/createMissing"');
-		expect(p).toContain('Utwórz brakujące (11)');
-		expect(p.match(/nie utworzono/g)).toHaveLength(11);
+		expect(p).toContain('Utwórz brakujące (10)');
+		expect(p.match(/nie utworzono/g)).toHaveLength(10);
 		expect(p).toContain('zarchiwizowany');
-		expect(partial.match(/class="ul-item[^"]*ul-inactive/g)).toHaveLength(12);
-		expect(p.match(/⧉ Kopiuj(?! pełny)/g)).toHaveLength(1);
-		// Adres brakującej pozycji widać (wyszarzony), żeby wiedzieć, co powstanie.
-		expect(p).toContain('https://hub.utratadochodu.pl/l/ig-bio');
+		expect(p).toContain('końcówka zajęta');
+		expect(p).toContain('nie wklejaj tego adresu');
+		expect(p.match(/⧉ Kopiuj(?! długi)/g)).toHaveLength(1);
+		// Adres brakującej pozycji widać jako zwykły tekst — co powstanie — ale nie
+		// w polu z zaznaczaniem całości: dziś ten adres nie działa.
+		expect(p).toContain('Powstanie jako: https://hub.utratadochodu.pl/l/ig-bio');
+		expect(p).toContain('Adres z zestawu: https://hub.utratadochodu.pl/l/li-bio');
+		expect(partial.match(/class="ul-url mono(?: svelte-[a-z0-9]+)?"/g)).toHaveLength(1);
 	});
 
 	it('bez short_base: ostrzeżenie, adresy HUB', () => {

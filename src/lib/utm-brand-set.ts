@@ -29,7 +29,7 @@ export const UTRATA_LINKS: readonly BrandLinkDef[] = [
 	{ slug: 'ig-reel', group: 'Instagram', label: 'Rolka — link w bio po publikacji', hint: 'Podmień link w bio na czas promocji rolki', source: 'instagram', medium: 'social', campaign: 'reel' },
 	{ slug: 'ig-dm', group: 'Instagram', label: 'Wiadomość prywatna', hint: 'Odpowiedzi w DM', source: 'instagram', medium: 'social', campaign: 'dm' },
 	{ slug: 'fb-bio', group: 'Facebook', label: 'Link na stronie (Informacje)', hint: 'Strona → Informacje → Witryna', source: 'facebook', medium: 'social', campaign: 'bio' },
-	{ slug: 'fb-post', group: 'Facebook', label: 'Post', hint: 'Link w treści posta', source: 'facebook', medium: 'social', campaign: 'post' },
+	{ slug: 'fb-post', group: 'Facebook', label: 'Post', hint: 'Link w treści posta lub w komentarzu', source: 'facebook', medium: 'social', campaign: 'post' },
 	{ slug: 'fb-story', group: 'Facebook', label: 'Relacja', hint: 'Naklejka z linkiem w relacji', source: 'facebook', medium: 'social', campaign: 'story' },
 	{ slug: 'fb-dm', group: 'Facebook', label: 'Messenger', hint: 'Odpowiedzi w Messengerze', source: 'facebook', medium: 'social', campaign: 'dm' },
 	{ slug: 'tt-bio', group: 'TikTok', label: 'Link w bio', hint: 'Profil → Edytuj profil → Witryna', source: 'tiktok', medium: 'social', campaign: 'bio' },
