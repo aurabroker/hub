@@ -38,3 +38,11 @@ export const UTRATA_LINKS: readonly BrandLinkDef[] = [
 	{ slug: 'li-dm', group: 'LinkedIn', label: 'Wiadomość prywatna', hint: 'Odpowiedzi w wiadomościach', source: 'linkedin', medium: 'social', campaign: 'dm' },
 	{ slug: 'ulotka', group: 'Druk', label: 'Ulotka / wizytówka — kod QR', hint: 'Pobierz kod QR przy linku', source: 'qr', medium: 'print', campaign: 'ulotka' }
 ];
+
+/** Notatka zapisywana przy linkach tworzonych przyciskiem „Utwórz brakujące”. */
+export const BRAND_SET_NOTES = 'Zestaw linków marki (/utm/utrata)';
+
+/** Nazwa robocza linku z zestawu, np. „UD — Facebook: Post”. */
+export function brandLinkLabel(def: Pick<BrandLinkDef, 'group' | 'label'>): string {
+	return `UD — ${def.group}: ${def.label}`;
+}

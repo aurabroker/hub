@@ -63,6 +63,7 @@ linki UTM).
 | `/messages` | **Historia wysyłek** — log wiadomości z filtrami (adres / status / źródło / sekcja); „Przetwórz kolejkę”, gdy coś w niej czeka; „Uzupełnij statystyki z Resend” dla maili sprzed subskrypcji webhooka (partie po 25, daty przybliżone) |
 | `/duplicates` | Grupy duplikatów wg e-mail / NIP z akcją „oznacz” (nic nie jest usuwane automatycznie) |
 | `/utm` | **Generator linków UTM** — budowanie otagowanych linków ze słowników, biblioteka linków, krótkie linki `/l/{slug}` z licznikiem kliknięć, kody QR, skracanie w Bitly |
+| `/utm/utrata` | **UTM — Utrata** — gotowe krótkie linki marki `hub.utratadochodu.pl/l/…` do skopiowania (Instagram, Facebook, TikTok, LinkedIn, druk z kodem QR) oraz pozostałe linki do utratadochodu.pl; przycisk „Utwórz brakujące” |
 | `/utm/slowniki` | Serwisy Aura i kanoniczne wartości `utm_*` |
 | `/utm/raport` | Skuteczność kampanii: kliknięcia (własne + Bitly), wejścia z analityki i leady |
 | `/analityka` | Ruch na serwisach Aura (lista w `CLAUDE.md`): odsłony, kanały, kampanie, Core Web Vitals (opis w `CLAUDE.md`) |
@@ -395,6 +396,17 @@ kliknięć jest poprawna, a żaden ekran HUB tych pól dziś nie pokazuje. Niezn
 GET/HEAD → 405. Worker opiera się na obecnym zachowaniu `/l/[slug]/+server.ts`
 (302 + `location`, 404 dla nieznanego sluga) — zmiana tej trasy wymaga sprawdzenia testu
 `workers/linki-utratadochodu/index.test.ts`.
+
+**Gotowy zestaw linków.** Zakładka `/utm/utrata` pokazuje stałe linki marki pod każde
+miejsce, w które wkleja się link (bio, relacja, post, wiadomość na Instagramie, Facebooku,
+TikToku i LinkedInie oraz ulotka z kodem QR) — do skopiowania jednym przyciskiem, także
+z telefonu. Zestaw jest zdefiniowany w `src/lib/utm-brand-set.ts` (`UTRATA_LINKS`).
+Końcówki (slugi) **nigdy się nie zmieniają**: raz wklejony w bio albo wydrukowany adres musi
+prowadzić tam, gdzie prowadził. Nową pozycję dopisuje się na końcu listy, a potem klika
+„Utwórz brakujące” na zakładce — przycisk tworzy wyłącznie brakujące linki (jak generator,
+ze stałym slugiem, nigdy losowym), istniejących nie rusza, a slugów zarchiwizowanych linków
+nie odtwarza. Poniżej zestawu są pozostałe linki do utratadochodu.pl z generatora (reklamy,
+maile, posty z `utm_content`).
 
 **Dlaczego nie domena projektu Pages HUB.** Podpięcie `hub.utratadochodu.pl` pod Pages
 wystawiłoby pod domeną marki cały panel administracyjny (logowanie, `/utm`, webhooki).
