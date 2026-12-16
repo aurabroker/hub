@@ -1,0 +1,40 @@
+/**
+ * Gotowy zestaw krótkich linków marki Utrata Dochodu — do skopiowania
+ * w bio, relacje, posty, wiadomości i na ulotki. Pokazuje go zakładka
+ * /utm/utrata; brakujące linki z tej listy tworzy jej przycisk.
+ *
+ * Końcówka (slug) jest stała: raz wklejony w bio albo wydrukowany adres
+ * hub.utratadochodu.pl/l/{slug} nie może się zmienić. Dokładanie pozycji
+ * jest bezpieczne, zmiana istniejącej — nie (link mógł trafić do obiegu).
+ *
+ * utm_content zostaje pusty: to linki stałe, bez tematu konkretnego posta.
+ */
+
+export interface BrandLinkDef {
+	slug: string;
+	group: string;
+	label: string;
+	hint: string;
+	source: string;
+	medium: string;
+	campaign: string;
+}
+
+/** Kod serwisu w utm_destinations, do którego prowadzi zestaw. */
+export const UTRATA_DESTINATION_CODE = 'utratadochodu';
+
+export const UTRATA_LINKS: readonly BrandLinkDef[] = [
+	{ slug: 'ig-bio', group: 'Instagram', label: 'Link w bio', hint: 'Profil → Edytuj profil → Linki', source: 'instagram', medium: 'social', campaign: 'bio' },
+	{ slug: 'ig-story', group: 'Instagram', label: 'Relacja — naklejka z linkiem', hint: 'Naklejka „Link” w relacji', source: 'instagram', medium: 'social', campaign: 'story' },
+	{ slug: 'ig-reel', group: 'Instagram', label: 'Rolka — link w bio po publikacji', hint: 'Podmień link w bio na czas promocji rolki', source: 'instagram', medium: 'social', campaign: 'reel' },
+	{ slug: 'ig-dm', group: 'Instagram', label: 'Wiadomość prywatna', hint: 'Odpowiedzi w DM', source: 'instagram', medium: 'social', campaign: 'dm' },
+	{ slug: 'fb-bio', group: 'Facebook', label: 'Link na stronie (Informacje)', hint: 'Strona → Informacje → Witryna', source: 'facebook', medium: 'social', campaign: 'bio' },
+	{ slug: 'fb-post', group: 'Facebook', label: 'Post', hint: 'Link w treści posta', source: 'facebook', medium: 'social', campaign: 'post' },
+	{ slug: 'fb-story', group: 'Facebook', label: 'Relacja', hint: 'Naklejka z linkiem w relacji', source: 'facebook', medium: 'social', campaign: 'story' },
+	{ slug: 'fb-dm', group: 'Facebook', label: 'Messenger', hint: 'Odpowiedzi w Messengerze', source: 'facebook', medium: 'social', campaign: 'dm' },
+	{ slug: 'tt-bio', group: 'TikTok', label: 'Link w bio', hint: 'Profil → Edytuj profil → Witryna', source: 'tiktok', medium: 'social', campaign: 'bio' },
+	{ slug: 'li-bio', group: 'LinkedIn', label: 'Link na profilu', hint: 'Profil → Informacje kontaktowe → Witryna', source: 'linkedin', medium: 'social', campaign: 'bio' },
+	{ slug: 'li-post', group: 'LinkedIn', label: 'Post', hint: 'Link w treści posta lub w pierwszym komentarzu', source: 'linkedin', medium: 'social', campaign: 'post' },
+	{ slug: 'li-dm', group: 'LinkedIn', label: 'Wiadomość prywatna', hint: 'Odpowiedzi w wiadomościach', source: 'linkedin', medium: 'social', campaign: 'dm' },
+	{ slug: 'ulotka', group: 'Druk', label: 'Ulotka / wizytówka — kod QR', hint: 'Pobierz kod QR przy linku', source: 'qr', medium: 'print', campaign: 'ulotka' }
+];
