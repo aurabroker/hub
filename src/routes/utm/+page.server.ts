@@ -11,6 +11,7 @@ import {
 } from '$lib/server/utm';
 import {
 	buildUtmUrl,
+	groupLinksByDestination,
 	normalizeUtmParts,
 	outOfDictionaryAfterSave,
 	parseCustomSlug,
@@ -60,20 +61,35 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 
 	const allDestinations = destinations ?? [];
 
+	const rows = (links ?? []).map((link) => {
+		const stats = statsById.get(link.id as string);
+		return {
+			...link,
+			// short_link, brand_short i copy_short: serwis z domeną marki
+			// pokazuje i kopiuje jej adres (przed Bitly).
+			...shortLinkFor(link, allDestinations, url.origin),
+			clicks_total: Number(stats?.clicks_total ?? 0),
+			clicks_7d: Number(stats?.clicks_7d ?? 0),
+			clicks_30d: Number(stats?.clicks_30d ?? 0),
+			last_click_at: (stats?.last_click_at as string | null) ?? null
+		};
+	});
+
+	// Jedna tabela na serwis, w kolejności sort_order; linki spoza serwisów
+	// na końcu jako „Inne adresy". Wyszukiwarka działa przed grupowaniem,
+	// więc puste grupy po prostu się nie pojawiają.
+	const groups = groupLinksByDestination(rows, allDestinations).map((group) => ({
+		key: group.key,
+		anchor: group.anchor,
+		name: group.name,
+		host: group.host,
+		tone: group.tone,
+		links: group.items
+	}));
+
 	return {
-		links: (links ?? []).map((link) => {
-			const stats = statsById.get(link.id as string);
-			return {
-				...link,
-				// short_link, brand_short i copy_short: serwis z domeną marki
-				// pokazuje i kopiuje jej adres (przed Bitly).
-				...shortLinkFor(link, allDestinations, url.origin),
-				clicks_total: Number(stats?.clicks_total ?? 0),
-				clicks_7d: Number(stats?.clicks_7d ?? 0),
-				clicks_30d: Number(stats?.clicks_30d ?? 0),
-				last_click_at: (stats?.last_click_at as string | null) ?? null
-			};
-		}),
+		linkCount: rows.length,
+		linkGroups: groups,
 		destinations: allDestinations.filter((d) => d.active),
 		presets: presets ?? [],
 		categories: categories ?? [],

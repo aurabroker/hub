@@ -199,6 +199,128 @@ export function destinationForLink<D extends ShortBaseDestination>(
 	return destinations.find((d) => siteHost(d.base_url) === host) ?? null;
 }
 
+/** Nazwa grupy dla linków i kampanii, których nie da się przypisać do żadnego serwisu. */
+export const OTHER_GROUP_NAME = 'Inne adresy';
+
+/** Klucz grupy „Inne adresy" — nie koliduje z uuid serwisu. */
+export const OTHER_GROUP_KEY = 'inne';
+
+/** Serwis w roli nagłówka grupy (wycinek wiersza utm_destinations). */
+export type GroupDestination = ShortBaseDestination & {
+	name: string;
+	code?: string | null;
+	sort_order?: number | null;
+};
+
+/**
+ * Grupa „jeden serwis, jedna tabela". `tone` to numer barwy z palety
+ * `--data-1`…`--data-6`, liczony z pozycji serwisu na pełnej liście, więc ten
+ * sam serwis ma ten sam kolor w generatorze i w raporcie. „Inne adresy" barwy
+ * nie mają (null).
+ */
+export type DestinationGroup<D extends GroupDestination, T> = {
+	key: string;
+	anchor: string;
+	name: string;
+	host: string | null;
+	tone: number | null;
+	destination: D | null;
+	items: T[];
+};
+
+/** Serwisy w kolejności sort_order, przy remisie po nazwie. Nie zmienia wejścia. */
+export function sortDestinations<D extends GroupDestination>(destinations: readonly D[]): D[] {
+	return [...destinations].sort(
+		(a, b) =>
+			Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) || a.name.localeCompare(b.name, 'pl')
+	);
+}
+
+/**
+ * Rozkłada elementy na grupy serwisów. `pick` zwraca serwis elementu albo null
+ * (wtedy element trafia do „Inne adresy"). Grupy idą w kolejności sort_order,
+ * „Inne adresy" na końcu; puste grupy są pomijane, a elementy w grupie
+ * zachowują kolejność wejścia.
+ */
+export function groupByDestination<D extends GroupDestination, T>(
+	items: readonly T[],
+	destinations: readonly D[],
+	pick: (item: T) => D | null
+): DestinationGroup<D, T>[] {
+	const sorted = sortDestinations(destinations);
+	const byId = new Map<string, T[]>();
+	const other: T[] = [];
+	for (const item of items) {
+		const destination = pick(item);
+		if (!destination) {
+			other.push(item);
+			continue;
+		}
+		const bucket = byId.get(destination.id);
+		if (bucket) bucket.push(item);
+		else byId.set(destination.id, [item]);
+	}
+
+	const groups: DestinationGroup<D, T>[] = [];
+	sorted.forEach((destination, index) => {
+		const bucket = byId.get(destination.id);
+		if (!bucket?.length) return;
+		groups.push({
+			key: destination.id,
+			anchor: `serwis-${slugifyUtm(destination.code || destination.name) || destination.id}`,
+			name: destination.name,
+			host: siteHost(destination.base_url),
+			tone: (index % 6) + 1,
+			destination,
+			items: bucket
+		});
+	});
+	if (other.length) {
+		groups.push({
+			key: OTHER_GROUP_KEY,
+			anchor: `serwis-${OTHER_GROUP_KEY}`,
+			name: OTHER_GROUP_NAME,
+			host: null,
+			tone: null,
+			destination: null,
+			items: other
+		});
+	}
+	return groups;
+}
+
+/**
+ * Linki pogrupowane po serwisie docelowym: najpierw destination_id, potem host
+ * base_url bez „www." (destinationForLink). Link, który nie pasuje do żadnego
+ * serwisu, ląduje w „Inne adresy".
+ */
+export function groupLinksByDestination<
+	L extends { destination_id?: string | null; base_url?: string | null },
+	D extends GroupDestination
+>(links: readonly L[], destinations: readonly D[]): DestinationGroup<D, L>[] {
+	// Dopasowanie po hoście bierze pierwszy pasujący serwis, więc kolejność
+	// musi być ta sama co w raporcie (sort_order, potem nazwa), a nie ta,
+	// w jakiej przyszły z bazy.
+	const ordered = sortDestinations(destinations);
+	return groupByDestination(links, ordered, (link) => destinationForLink(link, ordered));
+}
+
+/**
+ * Serwis po samym hoście (bez „www."). Null, gdy host nie należy do żadnego serwisu.
+ *
+ * Dwa serwisy na jednym hoście (np. drugi z base_url https://utratadochodu.pl/kalkulator)
+ * są nie do rozróżnienia po samym hoście — wygrywa pierwszy na liście. Wołający
+ * podaje serwisy w kolejności sortDestinations, żeby wynik był stały.
+ */
+export function destinationForHost<D extends ShortBaseDestination>(
+	host: string | null | undefined,
+	destinations: readonly D[]
+): D | null {
+	const clean = (host ?? '').trim().toLowerCase().replace(/^www\./, '');
+	if (!clean) return null;
+	return destinations.find((d) => siteHost(d.base_url) === clean) ?? null;
+}
+
 /**
  * Baza krótkiego linku: domena marki serwisu (short_base), a gdy jej nie ma —
  * baza domyślna przekazana przez wołającego (PUBLIC_SHORT_LINK_BASE albo origin).

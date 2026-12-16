@@ -29,6 +29,10 @@
 	   1360 px mieści siedem kolumn bez ściskania i bez rozłażenia. */
 	--content-max: 1360px;
 
+	/* Wysokość przyklejonego paska górnego (na wąskim ekranie niższa).
+	   Kotwice w treści odsuwają się o nią przez scroll-margin-top. */
+	--topbar-h: 64px;
+
 	/* Kolor akcentu: to, co można kliknąć albo co jest aktywne. Granat
 	   `--color-primary` zostaje kolorem tekstu i tła, nie sygnałem. */
 	--color-accent: #2563eb;
@@ -260,7 +264,7 @@ a {
 }
 
 .topbar {
-	height: 64px;
+	height: var(--topbar-h);
 	background: var(--color-surface);
 	border-bottom: 1px solid var(--color-border);
 	display: flex;
@@ -1075,8 +1079,11 @@ a {
 		display: inline-flex;
 	}
 
+	:root {
+		--topbar-h: 56px;
+	}
+
 	.topbar {
-		height: 56px;
 		padding: 0 var(--space-4);
 	}
 
