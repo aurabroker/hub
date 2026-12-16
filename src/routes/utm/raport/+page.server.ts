@@ -1,9 +1,37 @@
-import { adminClient } from '$lib/server/supabase';
-import { AnalyticsConfigError, loadCampaignEntries, windows } from '$lib/server/analytics';
+import { adminClient, fetchAllRows } from '$lib/server/supabase';
+import { AnalyticsConfigError, loadCampaignEntriesByHost, windows } from '$lib/server/analytics';
+import { clicksErrorMessage, loadRecentClicks } from '$lib/server/utm-clicks';
+import {
+	destinationAnchor,
+	destinationColors,
+	OTHER_GROUP_COLOR,
+	OTHER_GROUP_KEY,
+	OTHER_GROUP_NAME,
+	siteHost,
+	type GroupDestination
+} from '$lib/utm';
+import { CHART_DAYS, clicksByLink, countedClicks, dailyClicks } from '$lib/utm-charts';
+import {
+	buildServiceReport,
+	type ReportAttribution,
+	type ReportLink,
+	type ReportLinkStats
+} from '$lib/utm-report';
 import type { PageServerLoad } from './$types';
 
+type UtmDestinationRow = GroupDestination & { code: string; sort_order: number };
+
+type RecentAttribution = ReportAttribution & {
+	id: string;
+	email: string | null;
+	company_id: number | null;
+	created_at: string;
+};
+
 /**
- * Skuteczność kampanii, zestawienie trzech różnych liczników.
+ * Skuteczność kampanii, zestawienie trzech różnych liczników — osobna tabela
+ * dla każdego serwisu (domeny). Przypisanie do serwisu: `buildServiceReport`
+ * w `src/lib/utm-report.ts`.
  *
  * | Licznik | Co znaczy | Skąd |
  * |---|---|---|
@@ -25,29 +53,67 @@ import type { PageServerLoad } from './$types';
  */
 const ENTRIES_RANGE = '30d';
 
-/** Klucz łączący wiersze: te same trzy wartości, znormalizowane po obu stronach. */
-function key(source: unknown, medium: unknown, campaign: unknown): string {
-	return `${source ?? ''}|${medium ?? ''}|${campaign ?? ''}`;
-}
-
 export const load: PageServerLoad = async () => {
 	const db = adminClient();
 
-	const [{ data: rows }, { data: recent }, { count: attributionCount }, entries] = await Promise.all([
-		db.from('utm_campaign_performance').select('*').order('clicks_total', { ascending: false }).limit(200),
+	// Pełne listy przez fetchAllRows: PostgREST po cichu tnie odpowiedź do 1000
+	// wierszy, a raport sumuje wszystko (README, „Limity i pułapki").
+	const [destinations, links, stats, attributions, { data: recent }, entries, clicks] = await Promise.all([
+		// Wszystkie serwisy, także wyłączone — kampania wyłączonego serwisu nadal
+		// należy do niego, a nie do „Inne adresy".
+		fetchAllRows<UtmDestinationRow>(
+			(from, to) =>
+				db
+					.from('utm_destinations')
+					.select('id, code, name, base_url, sort_order')
+					// Ta sama kolejność co w /utm: przy dwóch serwisach na jednym
+					// hoście wygrywa pierwszy (buildServiceReport i tak sortuje).
+					.order('sort_order')
+					.order('id')
+					.range(from, to),
+			'utm_destinations'
+		),
+		// Cała biblioteka, z archiwum: zarchiwizowane linki nie liczą się do
+		// kliknięć (pomija je buildServiceReport), ale lead z link_id albo wejście
+		// sprzed archiwizacji nadal należą do serwisu swojego linku.
+		fetchAllRows<ReportLink>(
+			(from, to) =>
+				db
+					.from('utm_links')
+					.select('id, destination_id, base_url, utm_source, utm_medium, utm_campaign, bitly_clicks, archived')
+					.order('id')
+					.range(from, to),
+			'utm_links'
+		),
+		fetchAllRows<ReportLinkStats & { link_id: string }>(
+			(from, to) =>
+				db.from('utm_link_stats').select('link_id, clicks_total, last_click_at').order('link_id').range(from, to),
+			'utm_link_stats'
+		),
+		fetchAllRows<ReportAttribution>(
+			(from, to) =>
+				db
+					.from('utm_attributions')
+					.select('utm_source, utm_medium, utm_campaign, landing_url, link_id')
+					.order('id')
+					.range(from, to),
+			'utm_attributions'
+		),
 		db
 			.from('utm_attributions')
-			.select('id, email, company_id, utm_source, utm_medium, utm_campaign, landing_url, created_at')
+			.select('id, email, company_id, utm_source, utm_medium, utm_campaign, landing_url, link_id, created_at')
 			.order('created_at', { ascending: false })
 			.limit(50),
-		db.from('utm_attributions').select('id', { count: 'exact', head: true }),
 		// Analityka bywa nieskonfigurowana (brak CF_ACCOUNT_ID / ANALYTICS_TOKEN)
 		// albo chwilowo niedostępna. Raport o kliknięciach ma się wtedy pokazać
 		// bez tej jednej kolumny, a nie wysypać całą stronę.
-		loadCampaignEntries(windows(ENTRIES_RANGE).current).catch((e) => (e instanceof Error ? e : new Error(String(e))))
+		loadCampaignEntriesByHost(windows(ENTRIES_RANGE).current).catch((e) =>
+			e instanceof Error ? e : new Error(String(e))
+		),
+		// Wykres dzienny jest dodatkiem: jego błąd ma zostawić raport na miejscu.
+		loadRecentClicks(db).catch((e) => new Error(clicksErrorMessage(e)))
 	]);
 
-	const entriesByKey = entries instanceof Map ? entries : new Map<string, number>();
 	const entriesError =
 		entries instanceof Error
 			? entries instanceof AnalyticsConfigError
@@ -55,52 +121,68 @@ export const load: PageServerLoad = async () => {
 				: `Nie udało się pobrać wejść z Analytics Engine. ${entries.message}`
 			: null;
 
-	const fromDb = (rows ?? []).map((r) => ({
-		...r,
-		entries: entriesByKey.get(key(r.utm_source, r.utm_medium, r.utm_campaign)) ?? 0
-	}));
+	// Kliknięcia z 30 dni: tylko linki spoza archiwum (countedClicks) — ta sama
+	// reguła co w kolumnie kliknięć od początku, w generatorze i na zakładce Utraty.
+	const linksById = new Map(links.map((l) => [l.id, l]));
+	const counted = clicks instanceof Error ? null : countedClicks(clicks, linksById);
 
-	// Kampanie widoczne w ruchu, ale nieobecne w bibliotece linków. To nie jest
-	// przypadek brzegowy, tylko codzienność: link do reklamy bywa sklejany ręcznie
-	// albo w panelu reklamowym, z pominięciem generatora.
-	const known = new Set(fromDb.map((r) => key(r.utm_source, r.utm_medium, r.utm_campaign)));
-	// Wejścia bez nazwy kampanii pomijamy. `utm_source=chatgpt.com` dokleja sam
-	// asystent i to nie jest kampania — w panelu analityki ląduje w kanale
-	// „Asystenci AI" i tam jest jego miejsce. Linki z generatora nazwy kampanii
-	// nie mogą nie mieć, bo `validateUtm` jej wymaga.
-	const onlyInTraffic = [...entriesByKey]
-		.filter(([k]) => !known.has(k) && k.split('|')[2] !== '')
-		.map(([k, value]) => {
-			const [utm_source, utm_medium, utm_campaign] = k.split('|');
-			return {
-				utm_campaign: utm_campaign || null,
-				utm_source: utm_source || null,
-				utm_medium: utm_medium || null,
-				links: 0,
-				clicks_own: 0,
-				clicks_bitly: 0,
-				clicks_total: 0,
-				leads: 0,
-				last_click_at: null as string | null,
-				entries: value
-			};
-		});
+	const report = buildServiceReport({
+		destinations,
+		links,
+		stats: new Map(stats.map((s) => [s.link_id, s])),
+		attributions,
+		entries: entries instanceof Error ? [] : entries,
+		// Pasek „kliknięcia → wejścia" zestawia dwa liczniki z tego samego okna.
+		recentClicks: clicksByLink((counted ?? []).map(({ click }) => click))
+	});
 
-	const performance = [...fromDb, ...onlyInTraffic].sort(
-		(a, b) => Number(b.clicks_total ?? 0) + b.entries - (Number(a.clicks_total ?? 0) + a.entries)
-	);
+	const colors = destinationColors(report.resolver.destinations);
+
+	// Serwis przy każdym ostatnim leadzie — ten sam resolver co w tabelach kampanii.
+	const groupByKey = new Map(report.groups.map((g) => [g.key, g]));
+	const recentRows = ((recent ?? []) as RecentAttribution[]).map((row) => {
+		const destination = report.resolver.attribution(row);
+		const group = groupByKey.get(destination?.id ?? OTHER_GROUP_KEY);
+		return {
+			...row,
+			service: destination?.name ?? OTHER_GROUP_NAME,
+			service_host: destination ? siteHost(destination.base_url) : null,
+			service_anchor: group?.anchor ?? null,
+			service_color: group?.color ?? (destination ? colors.get(destination.id) : null) ?? OTHER_GROUP_COLOR
+		};
+	});
+
+	// Kliknięcia dziennie w kolorach serwisów. Serwis kliknięcia = serwis jego
+	// linku, tą samą regułą co kolumna kliknięć (resolver.link).
+	const daily =
+		counted === null
+			? null
+			: dailyClicks({
+					clicks: counted,
+					at: ({ click }) => click.clicked_at,
+					keyOf: ({ link }) => report.resolver.link(link)?.id ?? OTHER_GROUP_KEY,
+					series: [
+						...report.resolver.destinations.map((d) => ({
+							key: d.id,
+							name: d.name,
+							color: colors.get(d.id) ?? OTHER_GROUP_COLOR,
+							anchor: destinationAnchor(d)
+						})),
+						{ key: OTHER_GROUP_KEY, name: OTHER_GROUP_NAME, color: OTHER_GROUP_COLOR, anchor: `serwis-${OTHER_GROUP_KEY}` }
+					]
+				});
 
 	return {
-		performance,
-		recent: recent ?? [],
+		daily,
+		dailyError: clicks instanceof Error ? clicks.message : null,
+		chartDays: CHART_DAYS,
+		groups: report.groups.map(({ destination, ...group }) => {
+			void destination;
+			return group;
+		}),
+		recent: recentRows,
 		entriesError,
 		entriesRangeLabel: '30 dni',
-		totals: {
-			campaigns: new Set(performance.map((r) => r.utm_campaign)).size,
-			clicks: performance.reduce((sum, r) => sum + Number(r.clicks_total ?? 0), 0),
-			entries: performance.reduce((sum, r) => sum + r.entries, 0),
-			leads: performance.reduce((sum, r) => sum + Number(r.leads ?? 0), 0),
-			attributions: attributionCount ?? 0
-		}
+		totals: { ...report.totals, attributions: attributions.length }
 	};
 };

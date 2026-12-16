@@ -199,6 +199,194 @@ export function destinationForLink<D extends ShortBaseDestination>(
 	return destinations.find((d) => siteHost(d.base_url) === host) ?? null;
 }
 
+/** Nazwa grupy dla linków i kampanii, których nie da się przypisać do żadnego serwisu. */
+export const OTHER_GROUP_NAME = 'Inne adresy';
+
+/** Klucz grupy „Inne adresy" — nie koliduje z uuid serwisu. */
+export const OTHER_GROUP_KEY = 'inne';
+
+/** Serwis w roli nagłówka grupy (wycinek wiersza utm_destinations). */
+export type GroupDestination = ShortBaseDestination & {
+	name: string;
+	code?: string | null;
+	sort_order?: number | null;
+};
+
+/**
+ * Serwisy z własną barwą `--svc-{kod}` w src/app.css (w obu motywach). Test
+ * (utm-colors.test.ts) pilnuje, żeby każdy kod z tej listy miał zmienną w obu
+ * blokach motywu i żeby każdy serwis z migracji był na liście.
+ */
+export const SERVICE_COLOR_CODES = [
+	'utratadochodu',
+	'rozwod',
+	'auraexpert',
+	'auraconsulting',
+	'grupowe',
+	'gwarancje',
+	'beautypolisa'
+] as const;
+
+/**
+ * Ile barw zapasowych (`--svc-reserve-1`…) ma src/app.css. Zapas jest odcięty
+ * od barw serwisów (CIEDE2000 co najmniej 15 od każdej w obu motywach), więc
+ * nowy serwis bez własnej zmiennej nie dostanie przypadkiem koloru innego.
+ */
+export const RESERVE_COLOR_COUNT = 2;
+
+const KNOWN_SERVICE_COLORS: ReadonlySet<string> = new Set(SERVICE_COLOR_CODES);
+
+/**
+ * Kolor serwisu — jedyne miejsce, które go rozwiązuje. Serwis z listy
+ * SERVICE_COLOR_CODES ma własną zmienną `--svc-{kod}`. Serwis dodany później
+ * w słownikach, bez własnej zmiennej, dostaje barwę zapasową
+ * `--svc-reserve-{n}` (numer nadaje destinationColors). Bez kodu i bez numeru
+ * zapasu — grupa „Inne adresy" — szarość `--svc-inne`.
+ *
+ * Do atrybutu style trafia wyłącznie kod z zamkniętej listy, nigdy wartość
+ * z bazy.
+ */
+export function serviceColor(code: string | null | undefined, reserve?: number | null): string {
+	const slug = slugifyUtm(code);
+	if (slug && KNOWN_SERVICE_COLORS.has(slug)) return `var(--svc-${slug})`;
+	if (reserve && reserve > 0) return `var(--svc-reserve-${((reserve - 1) % RESERVE_COLOR_COUNT) + 1})`;
+	return 'var(--svc-inne)';
+}
+
+/** Kolor grupy „Inne adresy" (linki i kampanie bez serwisu). */
+export const OTHER_GROUP_COLOR = serviceColor(null);
+
+/**
+ * Kolor każdego serwisu z pełnej listy. Serwisy bez własnej zmiennej dostają
+ * kolejne barwy zapasowe w kolejności sort_order. Liczone z pełnej listy,
+ * a nie z widocznych grup — ten sam serwis ma ten sam kolor niezależnie od
+ * filtra.
+ */
+export function destinationColors<D extends GroupDestination>(destinations: readonly D[]): Map<string, string> {
+	let reserve = 0;
+	return new Map(
+		sortDestinations(destinations).map((d) => {
+			const known = KNOWN_SERVICE_COLORS.has(slugifyUtm(d.code));
+			return [d.id, serviceColor(d.code, known ? null : ++reserve)];
+		})
+	);
+}
+
+/**
+ * Grupa „jeden serwis, jedna tabela". `color` to kolor serwisu
+ * (serviceColor) — ten sam w generatorze, w raporcie i na wykresach;
+ * „Inne adresy" są szare.
+ */
+export type DestinationGroup<D extends GroupDestination, T> = {
+	key: string;
+	anchor: string;
+	name: string;
+	host: string | null;
+	color: string;
+	destination: D | null;
+	items: T[];
+};
+
+/** Kotwica grupy serwisu na stronie (`#serwis-utratadochodu`). */
+export function destinationAnchor(destination: Pick<GroupDestination, 'id' | 'code' | 'name'>): string {
+	return `serwis-${slugifyUtm(destination.code || destination.name) || destination.id}`;
+}
+
+/** Serwisy w kolejności sort_order, przy remisie po nazwie. Nie zmienia wejścia. */
+export function sortDestinations<D extends GroupDestination>(destinations: readonly D[]): D[] {
+	return [...destinations].sort(
+		(a, b) =>
+			Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) || a.name.localeCompare(b.name, 'pl')
+	);
+}
+
+/**
+ * Rozkłada elementy na grupy serwisów. `pick` zwraca serwis elementu albo null
+ * (wtedy element trafia do „Inne adresy"). Grupy idą w kolejności sort_order,
+ * „Inne adresy" na końcu; puste grupy są pomijane, a elementy w grupie
+ * zachowują kolejność wejścia.
+ */
+export function groupByDestination<D extends GroupDestination, T>(
+	items: readonly T[],
+	destinations: readonly D[],
+	pick: (item: T) => D | null
+): DestinationGroup<D, T>[] {
+	const sorted = sortDestinations(destinations);
+	const byId = new Map<string, T[]>();
+	const other: T[] = [];
+	for (const item of items) {
+		const destination = pick(item);
+		if (!destination) {
+			other.push(item);
+			continue;
+		}
+		const bucket = byId.get(destination.id);
+		if (bucket) bucket.push(item);
+		else byId.set(destination.id, [item]);
+	}
+
+	const colors = destinationColors(sorted);
+	const groups: DestinationGroup<D, T>[] = [];
+	for (const destination of sorted) {
+		const bucket = byId.get(destination.id);
+		if (!bucket?.length) continue;
+		const color = colors.get(destination.id)!;
+		groups.push({
+			key: destination.id,
+			anchor: destinationAnchor(destination),
+			name: destination.name,
+			host: siteHost(destination.base_url),
+			color,
+			destination,
+			items: bucket
+		});
+	}
+	if (other.length) {
+		groups.push({
+			key: OTHER_GROUP_KEY,
+			anchor: `serwis-${OTHER_GROUP_KEY}`,
+			name: OTHER_GROUP_NAME,
+			host: null,
+			color: OTHER_GROUP_COLOR,
+			destination: null,
+			items: other
+		});
+	}
+	return groups;
+}
+
+/**
+ * Linki pogrupowane po serwisie docelowym: najpierw destination_id, potem host
+ * base_url bez „www." (destinationForLink). Link, który nie pasuje do żadnego
+ * serwisu, ląduje w „Inne adresy".
+ */
+export function groupLinksByDestination<
+	L extends { destination_id?: string | null; base_url?: string | null },
+	D extends GroupDestination
+>(links: readonly L[], destinations: readonly D[]): DestinationGroup<D, L>[] {
+	// Dopasowanie po hoście bierze pierwszy pasujący serwis, więc kolejność
+	// musi być ta sama co w raporcie (sort_order, potem nazwa), a nie ta,
+	// w jakiej przyszły z bazy.
+	const ordered = sortDestinations(destinations);
+	return groupByDestination(links, ordered, (link) => destinationForLink(link, ordered));
+}
+
+/**
+ * Serwis po samym hoście (bez „www."). Null, gdy host nie należy do żadnego serwisu.
+ *
+ * Dwa serwisy na jednym hoście (np. drugi z base_url https://utratadochodu.pl/kalkulator)
+ * są nie do rozróżnienia po samym hoście — wygrywa pierwszy na liście. Wołający
+ * podaje serwisy w kolejności sortDestinations, żeby wynik był stały.
+ */
+export function destinationForHost<D extends ShortBaseDestination>(
+	host: string | null | undefined,
+	destinations: readonly D[]
+): D | null {
+	const clean = (host ?? '').trim().toLowerCase().replace(/^www\./, '');
+	if (!clean) return null;
+	return destinations.find((d) => siteHost(d.base_url) === clean) ?? null;
+}
+
 /**
  * Baza krótkiego linku: domena marki serwisu (short_base), a gdy jej nie ma —
  * baza domyślna przekazana przez wołającego (PUBLIC_SHORT_LINK_BASE albo origin).

@@ -1,5 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { adminClient } from '$lib/server/supabase';
+import { clicksErrorMessage, loadClickLinks, loadRecentClicks } from '$lib/server/utm-clicks';
 import {
 	bitlyClicks,
 	bitlyConfigured,
@@ -11,13 +12,18 @@ import {
 } from '$lib/server/utm';
 import {
 	buildUtmUrl,
+	destinationForLink,
+	groupLinksByDestination,
+	OTHER_GROUP_KEY,
 	normalizeUtmParts,
 	outOfDictionaryAfterSave,
 	parseCustomSlug,
 	parseHttpUrl,
 	randomSlug,
+	sortDestinations,
 	validateUtm
 } from '$lib/utm';
+import { CHART_DAYS, countedClicks, dailyClicks } from '$lib/utm-charts';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Ile linków pokazujemy na liście. Starsze są dostępne przez wyszukiwarkę. */
@@ -40,40 +46,92 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		query = query.or(`label.ilike.%${safe}%,utm_campaign.ilike.%${safe}%,final_url.ilike.%${safe}%`);
 	}
 
-	const [{ data: links }, { data: destinations }, { data: presets }, { data: categories }] =
+	const [{ data: links }, { data: destinations }, { data: presets }, { data: categories }, recent] =
 		await Promise.all([
 			query,
 			// Wszystkie serwisy, także wyłączone: link do wyłączonego serwisu nadal
 			// ma dostać jego domenę marki. Generator dostaje tylko aktywne.
 			db.from('utm_destinations').select('*').order('sort_order'),
 			db.from('utm_presets').select('*').eq('active', true).order('kind').order('sort_order'),
-			db.from('email_categories').select('id, code, name').eq('active', true).order('sort_order')
+			db.from('email_categories').select('id, code, name').eq('active', true).order('sort_order'),
+			// Archiwum to lista do przywracania — wykresy kliknięć są tylko na liście
+			// głównej (i tak liczą wyłącznie linki spoza archiwum).
+			showArchived ? null : loadSparkClicks(db)
 		]);
 
 	// Statystyki kliknięć są osobnym widokiem (nie relacją), więc sklejamy je w kodzie.
+	// Błąd ma być widoczny: bez tego każdy link pokazywał po cichu zero kliknięć.
 	const ids = (links ?? []).map((l) => l.id as string);
 	const statsById = new Map<string, Record<string, unknown>>();
+	let statsError: string | null = null;
 	if (ids.length) {
-		const { data: stats } = await db.from('utm_link_stats').select('*').in('link_id', ids);
+		const { data: stats, error } = await db.from('utm_link_stats').select('*').in('link_id', ids);
+		if (error) statsError = `Nie udało się wczytać liczby kliknięć linków: ${error.message}`;
 		for (const row of stats ?? []) statsById.set(row.link_id as string, row);
 	}
 
 	const allDestinations = destinations ?? [];
 
+	const rows = (links ?? []).map((link) => {
+		const stats = statsById.get(link.id as string);
+		return {
+			...link,
+			// short_link, brand_short i copy_short: serwis z domeną marki
+			// pokazuje i kopiuje jej adres (przed Bitly).
+			...shortLinkFor(link, allDestinations, url.origin),
+			clicks_total: Number(stats?.clicks_total ?? 0),
+			clicks_7d: Number(stats?.clicks_7d ?? 0),
+			clicks_30d: Number(stats?.clicks_30d ?? 0),
+			last_click_at: (stats?.last_click_at as string | null) ?? null
+		};
+	});
+
+	// Jedna tabela na serwis, w kolejności sort_order; linki spoza serwisów
+	// na końcu jako „Inne adresy". Wyszukiwarka działa przed grupowaniem,
+	// więc puste grupy po prostu się nie pojawiają.
+	// Sparkline w nagłówku grupy: kliknięcia całego serwisu z 30 dni — ze
+	// wszystkich jego linków spoza archiwum, nie tylko z tych na liście (lista
+	// ma limit i wyszukiwarkę). Serwis kliknięcia = serwis linku, ta sama reguła
+	// co przy grupowaniu (destinationForLink); archiwum odpada jak w raporcie.
+	const sorted = sortDestinations(allDestinations);
+	const daily =
+		recent === null || recent instanceof Error
+			? null
+			: dailyClicks({
+					clicks: countedClicks(recent.clicks, recent.links),
+					at: ({ click }) => click.clicked_at,
+					keyOf: ({ link }) => destinationForLink(link, sorted)?.id ?? OTHER_GROUP_KEY,
+					series: [...sorted.map((d) => d.id), OTHER_GROUP_KEY].map((key) => ({ key, name: key, color: '' }))
+				});
+	const sparkByKey = new Map((daily?.series ?? []).map((s) => [s.key, s]));
+	/** Wspólna skala sparkline'ów: najwięcej kliknięć jednego serwisu w jednym dniu. */
+	const sparkMax = Math.max(0, ...(daily?.series ?? []).flatMap((s) => s.values));
+
+	const groups = groupLinksByDestination(rows, allDestinations).map((group) => {
+		const spark = sparkByKey.get(group.key);
+		return {
+			key: group.key,
+			anchor: group.anchor,
+			name: group.name,
+			host: group.host,
+			color: group.color,
+			links: group.items,
+			// null = brak wykresu (błąd albo archiwum) — wtedy nie pokazujemy
+			// „0 kliknięć", bo to nieprawda.
+			clicks30: daily ? (spark?.total ?? 0) : null,
+			// Serwis bez kliknięć dostaje płaską linię przy zerze — na wspólnej
+			// skali to prawda, a nagłówki grup mają ten sam układ.
+			spark: daily ? (spark?.values ?? new Array<number>(daily.days.length).fill(0)) : null
+		};
+	});
+
 	return {
-		links: (links ?? []).map((link) => {
-			const stats = statsById.get(link.id as string);
-			return {
-				...link,
-				// short_link, brand_short i copy_short: serwis z domeną marki
-				// pokazuje i kopiuje jej adres (przed Bitly).
-				...shortLinkFor(link, allDestinations, url.origin),
-				clicks_total: Number(stats?.clicks_total ?? 0),
-				clicks_7d: Number(stats?.clicks_7d ?? 0),
-				clicks_30d: Number(stats?.clicks_30d ?? 0),
-				last_click_at: (stats?.last_click_at as string | null) ?? null
-			};
-		}),
+		linkCount: rows.length,
+		linkGroups: groups,
+		chartDays: CHART_DAYS,
+		sparkMax,
+		sparkError: recent instanceof Error ? recent.message : null,
+		statsError,
 		destinations: allDestinations.filter((d) => d.active),
 		presets: presets ?? [],
 		categories: categories ?? [],
@@ -87,6 +145,20 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		userId: locals.user?.id ?? null
 	};
 };
+
+/**
+ * Kliknięcia z 30 dni i linki, do których należą (archiwum odsiewa potem
+ * countedClicks). Błąd nie wywraca generatora: wraca jako Error i strona
+ * pokazuje listę bez sparkline'ów.
+ */
+async function loadSparkClicks(db: ReturnType<typeof adminClient>) {
+	try {
+		const [clicks, links] = await Promise.all([loadRecentClicks(db), loadClickLinks(db)]);
+		return { clicks, links };
+	} catch (e) {
+		return new Error(clicksErrorMessage(e));
+	}
+}
 
 type PostgrestErrorLike = { code?: string; message?: string; details?: string };
 

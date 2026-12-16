@@ -361,29 +361,45 @@ export async function loadCampaigns(
 
 /**
  * Wejścia z kampanii ze wszystkich serwisów naraz, do zestawienia z licznikami
- * kliknięć w raporcie UTM.
+ * kliknięć w raporcie UTM — w rozbiciu na host (blob1, zapisany już bez „www.").
  *
  * Różni się od `loadCampaigns` tym, że nie ucina listy do dziesięciu pozycji
- * i nie filtruje po hoście: raport UTM patrzy na kampanię, a nie na serwis, a
- * jedna kampania potrafi celować w kilka stron naraz.
+ * i nie filtruje po hoście. Host jest w grupowaniu, bo raport pokazuje
+ * kampanie osobno dla każdego serwisu: ta sama kampania na utratadochodu.pl
+ * i na rozwod.waw.pl to dwa różne wiersze.
  *
- * Klucz `zrodlo|medium|kampania` jest wspólny z tabelą `utm_links`, bo obie
- * strony normalizują wartości tą samą funkcją (`slugifyUtm` w TypeScript,
- * `public.utm_slugify` w SQL).
+ * Wartości utm_* są wspólne z tabelą `utm_links`, bo obie strony normalizują
+ * je tą samą funkcją (`slugifyUtm` w TypeScript, `public.utm_slugify` w SQL).
+ * Liczymy `SUM(_sample_interval)`, nie `count()` — patrz pułapka próbkowania.
  */
-export async function loadCampaignEntries(win: Window): Promise<Map<string, number>> {
+export async function loadCampaignEntriesByHost(
+	win: Window
+): Promise<{ host: string; source: string; medium: string; campaign: string; value: number }[]> {
 	const rows = await runQuery(
-		`SELECT blob10 AS zrodlo, blob11 AS medium, blob12 AS kampania,
+		`SELECT blob1 AS host, blob10 AS zrodlo, blob11 AS medium, blob12 AS kampania,
              SUM(_sample_interval) AS wejscia
        FROM ${DATASET}
        WHERE ${where(win, null, 'pageview')}${WITHOUT_BOTS} AND blob10 != ''
-       GROUP BY zrodlo, medium, kampania ORDER BY wejscia DESC LIMIT 200`
+       GROUP BY host, zrodlo, medium, kampania ORDER BY wejscia DESC LIMIT 1000`
 	);
+	return rows.map((r) => ({
+		host: String(r.host ?? ''),
+		source: String(r.zrodlo ?? ''),
+		medium: String(r.medium ?? ''),
+		campaign: String(r.kampania ?? ''),
+		value: num(r.wejscia)
+	}));
+}
 
+/**
+ * Te same wejścia zsumowane po wszystkich hostach, z kluczem
+ * `zrodlo|medium|kampania`. Zostaje dla wołających, którym serwis jest obojętny.
+ */
+export async function loadCampaignEntries(win: Window): Promise<Map<string, number>> {
 	const entries = new Map<string, number>();
-	for (const r of rows) {
-		const key = `${String(r.zrodlo ?? '')}|${String(r.medium ?? '')}|${String(r.kampania ?? '')}`;
-		entries.set(key, (entries.get(key) ?? 0) + num(r.wejscia));
+	for (const r of await loadCampaignEntriesByHost(win)) {
+		const key = `${r.source}|${r.medium}|${r.campaign}`;
+		entries.set(key, (entries.get(key) ?? 0) + r.value);
 	}
 	return entries;
 }
