@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { env } from '$env/dynamic/private';
 import { env as publicEnv } from '$env/dynamic/public';
+import { destinationForLink, resolveShortBase, shortLinkUrl, type ShortBaseDestination } from '$lib/utm';
 
 /**
  * Warstwa serwerowa modułu UTM: zapis kliknięć własnego przekierowania
@@ -27,6 +28,47 @@ export function bitlyConfigured(): boolean {
  */
 export function shortLinkBase(origin: string): string {
 	return (publicEnv.PUBLIC_SHORT_LINK_BASE || origin || '').replace(/\/+$/, '');
+}
+
+/**
+ * Baza krótkich linków dla konkretnego serwisu: domena marki z
+ * utm_destinations.short_base (np. https://hub.utratadochodu.pl), a gdy jej
+ * nie ma — PUBLIC_SHORT_LINK_BASE, potem origin. Serwis linku dobiera
+ * destinationForLink z $lib/utm (także dla linków wpisanych ręcznie);
+ * całość dla jednego linku składa shortLinkFor.
+ */
+export function shortLinkBaseFor(
+	destination: { short_base?: string | null } | null | undefined,
+	origin: string
+): string {
+	return resolveShortBase(destination, shortLinkBase(origin));
+}
+
+/**
+ * Krótki adres linku do pokazania, skopiowania i zakodowania w QR.
+ * - `short_link` — nasze /l/{slug} pod bazą serwisu (shortLinkBaseFor)
+ * - `brand_short` — serwis ma własną domenę marki
+ * - `copy_short` — co kopiuje przycisk „Krótki": przy domenie marki jej adres
+ *   (wygrywa z Bitly), bez niej Bitly, jeśli jest, a dopiero potem nasz adres
+ */
+export function shortLinkFor(
+	link: {
+		slug: string;
+		destination_id?: string | null;
+		base_url?: string | null;
+		short_url_external?: string | null;
+	},
+	destinations: readonly ShortBaseDestination[],
+	origin: string
+): { short_link: string; brand_short: boolean; copy_short: string } {
+	const destination = destinationForLink(link, destinations);
+	const short_link = shortLinkUrl(shortLinkBaseFor(destination, origin), link.slug);
+	const brand_short = Boolean(destination?.short_base);
+	return {
+		short_link,
+		brand_short,
+		copy_short: brand_short ? short_link : link.short_url_external || short_link
+	};
 }
 
 /**

@@ -1,8 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { adminClient } from '$lib/server/supabase';
 import { qrSvg } from '$lib/server/qr';
-import { shortLinkBase } from '$lib/server/utm';
-import { shortLinkUrl } from '$lib/utm';
+import { shortLinkFor } from '$lib/server/utm';
 import type { RequestHandler } from './$types';
 
 /**
@@ -10,22 +9,25 @@ import type { RequestHandler } from './$types';
  * w dowolnym rozmiarze bez utraty jakości. Trasa jest pod bramką admina
  * (nie ma jej w PUBLIC_PREFIXES).
  *
- * ?cel=krotki  → kod prowadzi przez nasze /l/{slug}, kliknięcia lądują w utm_clicks
+ * ?cel=krotki  → kod prowadzi przez nasze /l/{slug}, kliknięcia lądują w utm_clicks;
+ *                serwis z domeną marki (short_base) dostaje ją także w kodzie
  * ?cel=pelny   → kod prowadzi prosto na adres docelowy z parametrami UTM
  */
 export const GET: RequestHandler = async ({ params, url }) => {
 	const db = adminClient();
 	const { data: link } = await db
 		.from('utm_links')
-		.select('slug, label, final_url')
+		.select('slug, label, final_url, destination_id, base_url')
 		.eq('id', params.id)
 		.maybeSingle();
 	if (!link) error(404, 'Nie znaleziono linku');
 
-	const target =
-		url.searchParams.get('cel') === 'pelny'
-			? (link.final_url as string)
-			: shortLinkUrl(shortLinkBase(url.origin), link.slug as string);
+	let target = link.final_url as string;
+	if (url.searchParams.get('cel') !== 'pelny') {
+		// Wszystkie serwisy, także wyłączone — link ręczny dopasowujemy po hoście.
+		const { data: destinations } = await db.from('utm_destinations').select('id, base_url, short_base');
+		target = shortLinkFor(link, destinations ?? [], url.origin).short_link;
+	}
 
 	const size = Math.min(Math.max(Number.parseInt(url.searchParams.get('px') ?? '512', 10) || 512, 128), 2048);
 	const svg = qrSvg(target, { size });

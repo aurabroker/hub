@@ -1,0 +1,12 @@
+{
+	"name": "utratadochodu-linki",
+	"main": "index.js",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": false,
+	// Workers Logs: worker loguje tylko przekierowania awaryjne (slug + status HUB).
+	"observability": { "enabled": true, "head_sampling_rate": 1 },
+	// Domena własna: Cloudflare sam zakłada rekord DNS i certyfikat.
+	// Trasa kolektora analityki to utratadochodu.pl/* i www.utratadochodu.pl/*
+	// (bez gwiazdki), więc hub.utratadochodu.pl nie wpada do pomiaru stron.
+	"routes": [{ "pattern": "hub.utratadochodu.pl", "custom_domain": true }]
+}

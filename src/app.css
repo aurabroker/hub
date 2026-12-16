@@ -118,6 +118,14 @@
 	color: #f87171;
 }
 
+:root[data-theme='dark'] .form-hint-warning {
+	color: #fbbf24;
+}
+
+:root[data-theme='dark'] .form-hint-error {
+	color: #f87171;
+}
+
 :root[data-theme='dark'] .alert-error {
 	color: #fca5a5;
 }
@@ -555,6 +563,16 @@ a {
 	font-size: var(--text-xs);
 	color: var(--color-text-muted);
 	margin-top: var(--space-1);
+}
+
+/* Kolor tekstu, nie akcentu: surowe --color-warning na białej karcie ma
+   kontrast ok. 2:1. Odcienie jak w .badge-warning i .badge-error. */
+.form-hint-warning {
+	color: #b45309;
+}
+
+.form-hint-error {
+	color: #b91c1c;
 }
 
 .form-input,

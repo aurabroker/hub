@@ -307,6 +307,11 @@ policzyć, skąd faktycznie przychodzą leady. Migracja
 - seed serwisów (auraexpert.pl, auraconsulting.pl, utratadochodu.pl, grupowe.pro,
   gwarancje.pro, rozwod.waw.pl) i słowników źródeł/mediów.
 
+Migracja `20261216120000_utm_short_base.sql` dokłada kolumnę `utm_destinations.short_base`
+(domena krótkich linków marki, patrz „Krótkie linki marki”), ustawia ją dla
+utratadochodu.pl i dopisuje do słownika kampanii umiejscowienia w social media: `bio`,
+`story`, `reel`, `post`, `dm`.
+
 Tabele CRM nie są modyfikowane. `utm_attributions.company_id` celowo **nie ma klucza
 obcego** do `crm_companies` — moduł nie zakłada żadnego więzu na tabelach CRM.
 
@@ -315,6 +320,7 @@ obcego** do `crm_companies` — moduł nie zakłada żadnego więzu na tabelach 
 | Droga | Adres | Kto liczy |
 |---|---|---|
 | Własne przekierowanie | `hub.auraexpert.pl/l/{slug}` | HUB, tabela `utm_clicks`, bez limitu |
+| Krótki link marki | `hub.utratadochodu.pl/l/{slug}` — worker `utratadochodu-linki` → HUB | HUB, `utm_clicks` (IP i kraj = workera) |
 | Skrót Bitly | `bit.ly/…` (lub własna domena) | Bitly; do HUB trafiają przyciskiem „Statystyki Bitly” |
 | Pełny adres z `utm_*` | `https://serwis.pl/?utm_source=…` | nikt nie liczy kliknięcia — liczy się dopiero **wejście**, w analityce |
 
@@ -349,6 +355,74 @@ przyciskiem) — trzeba je sprawdzać w panelu Bitly.
 Trasa `/l/{slug}` jest publiczna (prefiks dodany w `src/hooks.server.ts`). Linki
 zarchiwizowane nadal przekierowują — raz wydrukowana ulotka nie przestaje działać, bo
 ktoś schował link w panelu.
+
+### Własna końcówka i słownik w generatorze
+
+Pole „Własna końcówka (opcjonalnie)” pozwala nadać czytelny slug, np. `ig` albo
+`tatuazysta`. Wpis przechodzi przez `slugifyUtm` i musi pasować do
+`^[a-z0-9][a-z0-9-]{1,39}$` (`parseCustomSlug` w `src/lib/utm.ts`). Puste pole = losowy slug
+jak dotąd. Zajęta końcówka kończy się błędem „Ta końcówka jest już zajęta” — bez losowania
+zastępczego, bo operator wybrał ją świadomie. Końcówki nie da się zmienić po utworzeniu,
+tak jak parametrów UTM: link mógł już trafić do obiegu.
+
+Pola źródła i medium to `<input list=…>`, które przyjmuje dowolny tekst — stąd w analityce
+`fbpage` i `ig` obok `facebook` i `instagram`. Generator pokazuje pod polem ostrzeżenie
+(nie blokadę), gdy wartość po `slugifyUtm` nie ma odpowiednika wśród **aktywnych** wpisów
+słownika (`outOfDictionary` w `src/lib/utm.ts`). Serwer sprawdza to samo po zapisie: link
+powstaje, a obok komunikatu sukcesu pojawia się osobne ostrzeżenie
+(`outOfDictionaryAfterSave`) z jedyną realną poprawką — archiwizacja i utworzenie linku od
+nowa, bo parametrów zapisanego linku się nie edytuje. Gdy słownik nie dał się odczytać
+(pusta lista danego rodzaju), ostrzeżeń nie ma wcale. Aliasów `fbpage` / `ig` celowo nie
+dodajemy do słownika — każdy wpis to osobny wiersz w raporcie. Podpowiedź
+„obok »facebook«” pochodzi z krótkiej mapy aliasów w kodzie i służy wyłącznie treści
+komunikatu. Historii nie przepisujemy.
+
+### Krótkie linki marki
+
+Krótki link `hub.auraexpert.pl/l/{slug}` niesie obcą dla klienta domenę. Linki do
+utratadochodu.pl (bio na Instagramie, relacje, ulotki, QR) mają postać
+`https://hub.utratadochodu.pl/l/{slug}`.
+
+**Jak działa.** Adres `hub.utratadochodu.pl` obsługuje osobny worker `utratadochodu-linki`
+(kod w `workers/linki-utratadochodu/`, domena własna Workera). Worker niczego nie
+przechowuje: woła `https://hub.auraexpert.pl/l/{slug}` z `redirect: 'manual'` (przekazuje
+`user-agent`, `referer`, `accept-language` i `cf-connecting-ip` jako `x-forwarded-for`)
+i oddaje przeglądarce przekierowanie 302 z HUB. Kliknięcie zapisuje HUB jak dotąd
+(`recordClick`), ale z adresem IP i krajem **workera**, nie odwiedzającego — liczba
+kliknięć jest poprawna, a żaden ekran HUB tych pól dziś nie pokazuje. Nieznany slug
+(404 z HUB) albo awaria HUB → 302 na `https://utratadochodu.pl/` z nagłówkiem
+`X-Linki-Upstream`. Wszystko poza `/l/{slug}` → 301 na stronę główną, metody inne niż
+GET/HEAD → 405. Worker opiera się na obecnym zachowaniu `/l/[slug]/+server.ts`
+(302 + `location`, 404 dla nieznanego sluga) — zmiana tej trasy wymaga sprawdzenia testu
+`workers/linki-utratadochodu/index.test.ts`.
+
+**Dlaczego nie domena projektu Pages HUB.** Podpięcie `hub.utratadochodu.pl` pod Pages
+wystawiłoby pod domeną marki cały panel administracyjny (logowanie, `/utm`, webhooki).
+Worker przepuszcza wyłącznie `/l/{slug}`.
+
+**Co pokazuje HUB.** Serwis z ustawionym `utm_destinations.short_base` dostaje adres marki
+na liście linków, w przycisku „Krótki” (przed Bitly — skrót Bitly zostaje widoczny na
+liście) i w domyślnym celu kodu QR. Bazę wybiera `shortLinkBaseFor` w
+`src/lib/server/utm.ts`: `short_base` serwisu → `PUBLIC_SHORT_LINK_BASE` → origin żądania.
+Link bez `destination_id` (adres wpisany ręcznie) dopasowujemy do serwisu po hoście
+`base_url` bez `www.` (`destinationForLink` w `src/lib/utm.ts`), więc ręczny link na
+`https://utratadochodu.pl/kalkulator/` też dostaje adres marki.
+
+**Stare linki działają.** `hub.auraexpert.pl/l/{slug}` przekierowuje dalej bez zmian
+(wydrukowane ulotki, kody QR), a slugi istniejących linków zostają. Ten sam slug działa
+pod obiema domenami.
+
+**Kolejna marka** wymaga dwóch rzeczy:
+
+1. Workera dla nowej domeny — kopia `workers/linki-utratadochodu/` ze zmienionymi stałymi
+   `SITE` i nazwą/trasą w `wrangler.jsonc`, wdrożona ręcznie `npx wrangler deploy`
+   (push na `main` go nie aktualizuje).
+2. Wpisu `short_base` w `utm_destinations` (np. `https://hub.nowamarka.pl` — tylko
+   `https://` i sam host, pilnuje tego `check` w bazie). Dziś przez SQL, wzorem migracji
+   `20261216120000_utm_short_base.sql` — ekran Słowniki nie ma tego pola.
+
+Kolejność ma znaczenie: najpierw działający worker, potem `short_base` — inaczej panel
+zacznie wydawać adresy, które jeszcze nie odpowiadają.
 
 ### Automatyczne UTM-y w mailach
 
@@ -411,7 +485,8 @@ adresie e-mail (tabela CRM jest wyłącznie czytana).
 ### Kody QR
 
 Kod QR generuje `GET /utm/qr/{id}` jako SVG (trasa pod bramką admina). Parametry:
-`?cel=krotki` (domyślnie, przez `/l/` — kliknięcia liczone w HUB) albo `?cel=pelny`
+`?cel=krotki` (domyślnie, przez `/l/` — kliknięcia liczone w HUB; dla serwisu
+z `short_base` kod niesie domenę marki) albo `?cel=pelny`
 (prosto na adres z UTM), `?px=` (rozmiar, 128–2048), `?pobierz=1` (wymusza pobranie).
 PNG składany jest w przeglądarce z pobranego SVG.
 

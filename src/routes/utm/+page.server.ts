@@ -6,9 +6,18 @@ import {
 	bitlyMonthlyLimit,
 	bitlyShorten,
 	bitlyUsageThisMonth,
-	shortLinkBase
+	shortLinkBase,
+	shortLinkFor
 } from '$lib/server/utm';
-import { buildUtmUrl, normalizeUtmParts, parseHttpUrl, randomSlug, validateUtm } from '$lib/utm';
+import {
+	buildUtmUrl,
+	normalizeUtmParts,
+	outOfDictionaryAfterSave,
+	parseCustomSlug,
+	parseHttpUrl,
+	randomSlug,
+	validateUtm
+} from '$lib/utm';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Ile linków pokazujemy na liście. Starsze są dostępne przez wyszukiwarkę. */
@@ -34,7 +43,9 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	const [{ data: links }, { data: destinations }, { data: presets }, { data: categories }] =
 		await Promise.all([
 			query,
-			db.from('utm_destinations').select('*').eq('active', true).order('sort_order'),
+			// Wszystkie serwisy, także wyłączone: link do wyłączonego serwisu nadal
+			// ma dostać jego domenę marki. Generator dostaje tylko aktywne.
+			db.from('utm_destinations').select('*').order('sort_order'),
 			db.from('utm_presets').select('*').eq('active', true).order('kind').order('sort_order'),
 			db.from('email_categories').select('id, code, name').eq('active', true).order('sort_order')
 		]);
@@ -47,18 +58,23 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		for (const row of stats ?? []) statsById.set(row.link_id as string, row);
 	}
 
+	const allDestinations = destinations ?? [];
+
 	return {
 		links: (links ?? []).map((link) => {
 			const stats = statsById.get(link.id as string);
 			return {
 				...link,
+				// short_link, brand_short i copy_short: serwis z domeną marki
+				// pokazuje i kopiuje jej adres (przed Bitly).
+				...shortLinkFor(link, allDestinations, url.origin),
 				clicks_total: Number(stats?.clicks_total ?? 0),
 				clicks_7d: Number(stats?.clicks_7d ?? 0),
 				clicks_30d: Number(stats?.clicks_30d ?? 0),
 				last_click_at: (stats?.last_click_at as string | null) ?? null
 			};
 		}),
-		destinations: destinations ?? [],
+		destinations: allDestinations.filter((d) => d.active),
 		presets: presets ?? [],
 		categories: categories ?? [],
 		shortBase: shortLinkBase(url.origin),
@@ -129,6 +145,9 @@ export const actions: Actions = {
 		const invalid = validateUtm(baseUrl, parts);
 		if (invalid) return fail(400, { error: invalid });
 
+		const custom = parseCustomSlug(form.get('slug'));
+		if (!custom.ok) return fail(400, { error: custom.error });
+
 		const normalized = normalizeUtmParts(parts);
 		const label = String(form.get('label') ?? '').trim() || normalized.campaign;
 		const categoryId = String(form.get('category_id') ?? '').trim();
@@ -151,11 +170,19 @@ export const actions: Actions = {
 
 		// Dwa różne unikalne indeksy zwracają ten sam kod 23505: komplet parametrów
 		// (błąd operatora) i slug (kolizja losowania). Rozróżniamy je po nazwie
-		// więzu — przy kolizji sluga po prostu losujemy nowy.
+		// więzu — przy kolizji sluga po prostu losujemy nowy. Własnej końcówki
+		// nie zastępujemy losową: operator wybrał ją świadomie i musi to wiedzieć.
 		let error = null;
-		for (let attempt = 0; attempt < 3; attempt++) {
-			({ error } = await db.from('utm_links').insert({ ...row, slug: randomSlug() }));
-			if (!error || !isSlugCollision(error)) break;
+		if (custom.slug) {
+			({ error } = await db.from('utm_links').insert({ ...row, slug: custom.slug }));
+			if (error && isSlugCollision(error)) {
+				return fail(400, { error: 'Ta końcówka jest już zajęta' });
+			}
+		} else {
+			for (let attempt = 0; attempt < 3; attempt++) {
+				({ error } = await db.from('utm_links').insert({ ...row, slug: randomSlug() }));
+				if (!error || !isSlugCollision(error)) break;
+			}
 		}
 
 		if (error) {
@@ -165,10 +192,33 @@ export const actions: Actions = {
 					: error.message
 			});
 		}
-		return { success: `Utworzono link „${label}”` };
+
+		// Wartość spoza słownika nie blokuje zapisu (generator pokazał to już pod
+		// polem), ale po zapisie dostaje osobne ostrzeżenie — link właśnie trafia
+		// do obiegu. Nieudany odczyt słownika = brak ostrzeżenia, a nie „wszystko
+		// spoza słownika".
+		const { data: presets, error: presetsError } = await db
+			.from('utm_presets')
+			.select('kind, value, active')
+			.in('kind', ['source', 'medium'])
+			.eq('active', true);
+		const warnings = presetsError
+			? []
+			: [
+					outOfDictionaryAfterSave('source', normalized.source, presets ?? []),
+					outOfDictionaryAfterSave('medium', normalized.medium, presets ?? [])
+				].filter((w): w is string => Boolean(w));
+
+		return {
+			success: `Utworzono link „${label}”`,
+			...(warnings.length ? { warning: warnings.join(' ') } : {})
+		};
 	},
 
-	/** Edycja opisu. Parametrów UTM nie zmieniamy — link mógł już trafić do obiegu. */
+	/**
+	 * Edycja opisu. Parametrów UTM ani końcówki (slug) nie zmieniamy — link mógł
+	 * już trafić do obiegu, więc akcja świadomie nie czyta pola `slug`.
+	 */
 	update: async ({ request }) => {
 		const form = await request.formData();
 		const id = String(form.get('id') ?? '');
