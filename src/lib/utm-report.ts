@@ -71,6 +71,12 @@ export type CampaignRow = {
 	clicks_own: number;
 	clicks_bitly: number;
 	clicks_total: number;
+	/**
+	 * Własne kliknięcia (/l/) z ostatnich 30 dni warszawskich — to samo okno co
+	 * wejścia, więc tylko tę parę wolno zestawiać na jednym pasku. Bitly nie
+	 * podaje kliknięć z podziałem na dni, więc go tu nie ma.
+	 */
+	clicks_30d: number;
 	entries: number;
 	leads: number;
 	last_click_at: string | null;
@@ -87,7 +93,7 @@ export type CampaignRow = {
 	linked_in: string[] | null;
 };
 
-export type ReportTotals = { campaigns: number; clicks: number; entries: number; leads: number };
+export type ReportTotals = { campaigns: number; clicks: number; clicks_30d: number; entries: number; leads: number };
 
 export type ServiceReport<D extends GroupDestination> = DestinationGroup<D, CampaignRow> & {
 	totals: ReportTotals;
@@ -174,6 +180,7 @@ function sumTotals(rows: readonly CampaignRow[]): ReportTotals {
 	return {
 		campaigns: new Set(rows.map((r) => r.utm_campaign)).size,
 		clicks: rows.reduce((sum, r) => sum + r.clicks_total, 0),
+		clicks_30d: rows.reduce((sum, r) => sum + r.clicks_30d, 0),
 		entries: rows.reduce((sum, r) => sum + r.entries, 0),
 		leads: rows.reduce((sum, r) => sum + r.leads, 0)
 	};
@@ -213,8 +220,11 @@ export function buildServiceReport<D extends GroupDestination>(input: {
 	stats: ReadonlyMap<string, ReportLinkStats>;
 	attributions: readonly ReportAttribution[];
 	entries: readonly ReportEntry[];
+	/** Własne kliknięcia z 30 dni na link (clicksByLink); brak = zero. */
+	recentClicks?: ReadonlyMap<string, number>;
 }): { groups: ServiceReport<D>[]; totals: ReportTotals; resolver: ServiceResolver<D> } {
 	const { links, stats, attributions, entries } = input;
+	const recentClicks = input.recentClicks ?? new Map<string, number>();
 	const resolver = createServiceResolver(input.destinations, links);
 
 	// Gdzie w bibliotece stoi link z danymi trzema wartościami: grupa → aktywny?
@@ -246,6 +256,7 @@ export function buildServiceReport<D extends GroupDestination>(input: {
 				clicks_own: 0,
 				clicks_bitly: 0,
 				clicks_total: 0,
+				clicks_30d: 0,
 				entries: 0,
 				leads: 0,
 				last_click_at: null,
@@ -267,6 +278,7 @@ export function buildServiceReport<D extends GroupDestination>(input: {
 		row.clicks_own += own;
 		row.clicks_bitly += bitly;
 		row.clicks_total += own + bitly;
+		row.clicks_30d += recentClicks.get(link.id) ?? 0;
 		row.only_in_traffic = false;
 		const last = s?.last_click_at ?? null;
 		if (last && (!row.last_click_at || last > row.last_click_at)) row.last_click_at = last;

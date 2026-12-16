@@ -22,6 +22,8 @@ export type BrandLinkRow = {
 	created_at: string;
 	clicks_7d: number;
 	clicks_total: number;
+	/** Kliknięcia z 30 dni warszawskich (to samo okno co pasek „Skąd kliknięcia"); null = nie wczytano. */
+	clicks_30d?: number | null;
 };
 
 /** Wiersz utm_links o slugu z zestawu — także zarchiwizowany albo innego serwisu. */

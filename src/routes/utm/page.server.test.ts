@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Akcja `create` z atrapą klienta Supabase. Sprawdzamy to, czego nie widać
@@ -11,16 +11,42 @@ type Result = { data?: unknown; error?: unknown };
 const db = vi.hoisted(() => ({
 	inserts: [] as Record<string, unknown>[],
 	insertResults: [] as Result[],
-	presets: { data: [], error: null } as Result
+	presets: { data: [], error: null } as Result,
+	/** Wiersze tabel dla `load` (utm_links, utm_clicks, utm_destinations, utm_link_stats). */
+	tables: {} as Record<string, Record<string, unknown>[]>,
+	errors: new Map<string, { message: string }>(),
+	queries: [] as { table: string; columns: string; filters: unknown[][] }[]
 }));
 
 /** Zapytanie PostgREST w miniaturze: każda metoda zwraca siebie, await daje wynik tabeli. */
 function query(table: string) {
-	const result = (): Result => (table === 'utm_presets' ? db.presets : { data: null, error: null });
+	const entry = { table, columns: '*', filters: [] as unknown[][] };
+	db.queries.push(entry);
+	let range: [number, number] | null = null;
+	const result = (): Result => {
+		if (table === 'utm_presets') return db.presets;
+		const error = db.errors.get(table);
+		if (error) return { data: null, error };
+		const rows = db.tables[table];
+		if (!rows) return { data: null, error: null };
+		const filtered = rows.filter((row) =>
+			entry.filters.every(([op, column, value]) => {
+				if (op === 'eq') return row[column as string] === value;
+				if (op === 'gte') return String(row[column as string]) >= String(value);
+				return true;
+			})
+		);
+		return { data: range ? filtered.slice(range[0], range[1] + 1) : filtered, error: null };
+	};
 	const q: Record<string, unknown> = {
-		select: () => q,
+		select: (columns = '*') => ((entry.columns = columns), q),
 		in: () => q,
-		eq: () => q,
+		eq: (...args: unknown[]) => (entry.filters.push(['eq', ...args]), q),
+		gte: (...args: unknown[]) => (entry.filters.push(['gte', ...args]), q),
+		or: () => q,
+		not: () => q,
+		limit: () => q,
+		range: (from: number, to: number) => ((range = [from, to]), q),
 		order: () => q,
 		maybeSingle: () => Promise.resolve(result()),
 		insert: (row: Record<string, unknown>) => {
@@ -33,11 +59,14 @@ function query(table: string) {
 	return q;
 }
 
-vi.mock('$lib/server/supabase', () => ({ adminClient: () => ({ from: query }) }));
+vi.mock('$lib/server/supabase', async (importActual) => ({
+	...(await importActual<typeof import('$lib/server/supabase')>()),
+	adminClient: () => ({ from: query })
+}));
 vi.mock('$env/dynamic/public', () => ({ env: {} }));
 vi.mock('$env/dynamic/private', () => ({ env: {} }));
 
-const { actions } = await import('./+page.server');
+const { actions, load } = await import('./+page.server');
 
 const PRESETS = [
 	{ kind: 'source', value: 'facebook', active: true },
@@ -66,6 +95,9 @@ beforeEach(() => {
 	db.inserts.length = 0;
 	db.insertResults.length = 0;
 	db.presets = { data: PRESETS, error: null };
+	db.tables = {};
+	db.errors.clear();
+	db.queries.length = 0;
 });
 
 describe('akcja create — własna końcówka', () => {
@@ -127,5 +159,108 @@ describe('akcja create — ostrzeżenie słownikowe po zapisie', () => {
 
 		expect(result.success).toBe('Utworzono link „bio-grudzien”');
 		expect(result.warning).toBeUndefined();
+	});
+});
+
+describe('load — sparkline kliknięć w nagłówkach grup', () => {
+	const NOW = Date.parse('2026-12-16T12:00:00Z');
+	const DESTINATIONS = [
+		{ id: 'd-ud', code: 'utratadochodu', name: 'Utrata dochodu', base_url: 'https://utratadochodu.pl', sort_order: 30, active: true },
+		{ id: 'd-rw', code: 'rozwod', name: 'Rozwód Warszawa', base_url: 'https://rozwod.waw.pl', sort_order: 60, active: true }
+	];
+	const link = (id: string, extra: Record<string, unknown>) => ({
+		id,
+		label: id,
+		destination_id: null,
+		base_url: 'https://utratadochodu.pl',
+		utm_source: 'instagram',
+		utm_medium: 'social',
+		utm_campaign: id,
+		archived: false,
+		created_at: '2026-12-01T10:00:00Z',
+		...extra
+	});
+	const click = (link_id: string, clicked_at: string) => ({ link_id, clicked_at });
+
+	type Group = { key: string; clicks30: number | null; spark: number[] | null; color: string };
+	type LoadData = { linkGroups: Group[]; sparkMax: number; sparkError: string | null; statsError: string | null };
+
+	async function runLoad(query = '') {
+		const event = { url: new URL(`https://hub.auraexpert.pl/utm${query}`), locals: { user: null } };
+		return (await load(event as unknown as Parameters<typeof load>[0])) as unknown as LoadData;
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(NOW);
+		db.tables = {
+			utm_destinations: DESTINATIONS,
+			utm_links: [
+				link('ud1', { destination_id: 'd-ud' }),
+				// Ręczny link na hoście kancelarii — serwis po hoście.
+				link('rw1', { base_url: 'https://www.rozwod.waw.pl/' }),
+				link('arch', { destination_id: 'd-ud', archived: true })
+			],
+			utm_link_stats: [],
+			email_categories: [],
+			utm_clicks: [
+				click('ud1', '2026-12-16T08:00:00Z'),
+				click('ud1', '2026-12-15T23:30:00Z'),
+				click('ud1', '2026-12-10T10:00:00Z'),
+				click('rw1', '2026-12-10T10:00:00Z'),
+				click('arch', '2026-12-16T09:00:00Z'),
+				click('arch', '2026-12-16T09:00:00Z')
+			]
+		};
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('kliknięcia z 30 dni po serwisie linku, bez archiwum; wspólna skala = najwięcej w jednym dniu', async () => {
+		const data = await runLoad();
+		const byKey = Object.fromEntries(data.linkGroups.map((g) => [g.key, g]));
+		expect(byKey['d-ud'].clicks30).toBe(3);
+		expect(byKey['d-ud'].spark?.at(-1)).toBe(2);
+		expect(byKey['d-rw'].clicks30).toBe(1);
+		expect(byKey['d-ud'].color).toBe('var(--svc-utratadochodu)');
+		expect(data.sparkMax).toBe(2);
+		expect(data.sparkError).toBeNull();
+	});
+
+	it('serwis bez kliknięć: zero i płaska linia, a nie brak wykresu', async () => {
+		db.tables.utm_clicks = [click('ud1', '2026-12-16T08:00:00Z')];
+		const data = await runLoad();
+		const rw = data.linkGroups.find((g) => g.key === 'd-rw')!;
+		expect(rw.clicks30).toBe(0);
+		expect(rw.spark).toHaveLength(30);
+		expect(rw.spark?.every((v) => v === 0)).toBe(true);
+	});
+
+	it('zapytanie o kliknięcia od północy pierwszego z 30 dni (Warszawa)', async () => {
+		await runLoad();
+		const clicks = db.queries.find((q) => q.table === 'utm_clicks')!;
+		expect(clicks.filters).toEqual([['gte', 'clicked_at', '2026-11-16T23:00:00.000Z']]);
+	});
+
+	it('błąd odczytu kliknięć → null zamiast „0 kliknięć" i komunikat; lista działa', async () => {
+		db.errors.set('utm_clicks', { message: 'timeout' });
+		const data = await runLoad();
+		expect(data.linkGroups.map((g) => g.clicks30)).toEqual([null, null]);
+		expect(data.linkGroups.map((g) => g.spark)).toEqual([null, null]);
+		expect(data.sparkError).toContain('timeout');
+	});
+
+	it('archiwum: bez wykresów i bez zapytania o kliknięcia', async () => {
+		const data = await runLoad('?archived=1');
+		expect(data.linkGroups.map((g) => g.clicks30)).toEqual([null]);
+		expect(db.queries.some((q) => q.table === 'utm_clicks')).toBe(false);
+	});
+
+	it('błąd statystyk linków jest widoczny, a nie zamienia się po cichu w zera', async () => {
+		db.errors.set('utm_link_stats', { message: 'Too many subrequests' });
+		const data = await runLoad();
+		expect(data.statsError).toBe('Nie udało się wczytać liczby kliknięć linków: Too many subrequests');
 	});
 });

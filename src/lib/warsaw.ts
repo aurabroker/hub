@@ -65,3 +65,42 @@ export function startOfWarsawDayIso(now = Date.now()): string {
 	const pad = (n: number) => String(n).padStart(2, '0');
 	return warsawLocalToIso(`${p.year}-${pad(p.month)}-${pad(p.day)}T00:00`) as string;
 }
+
+const dayKeyFormatter = new Intl.DateTimeFormat('en-CA', {
+	timeZone: WARSAW_TZ,
+	year: 'numeric',
+	month: '2-digit',
+	day: '2-digit'
+});
+
+/**
+ * Dzień kalendarzowy w Warszawie (`YYYY-MM-DD`) dla chwili w UTC. Kliknięcie
+ * o 23:30 UTC w grudniu to już 00:30 następnego dnia w Warszawie — i tam ma
+ * trafić na wykresie dziennym. Null dla niepoprawnego wejścia.
+ */
+export function warsawDateKey(ts: string | number | Date): string | null {
+	const ms = ts instanceof Date ? ts.getTime() : typeof ts === 'number' ? ts : Date.parse(ts);
+	if (!Number.isFinite(ms)) return null;
+	return dayKeyFormatter.format(new Date(ms));
+}
+
+/**
+ * Ostatnie `n` dni kalendarzowych w Warszawie, od najstarszego do dzisiejszego,
+ * jako klucze `YYYY-MM-DD`. Liczymy na samych datach (UTC północ jako licznik
+ * dni), a nie odejmując 24 h od chwili — doba ze zmianą czasu ma 23 albo 25 h
+ * i odejmowanie zgubiłoby albo zdublowało dzień.
+ */
+export function lastWarsawDays(n: number, now = Date.now()): string[] {
+	const today = warsawDateKey(now) as string;
+	const [y, m, d] = today.split('-').map(Number);
+	const out: string[] = [];
+	for (let i = n - 1; i >= 0; i--) {
+		out.push(new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10));
+	}
+	return out;
+}
+
+/** Początek doby warszawskiej o danym kluczu `YYYY-MM-DD` jako ISO (UTC). */
+export function warsawDayStartIso(dayKey: string): string | null {
+	return warsawLocalToIso(`${dayKey}T00:00`);
+}

@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { shortLinkUrl, slugifyUtm } from '$lib/utm';
 	import type { BrandLinkRow } from '$lib/utm-brand-view';
+	import { clicksWord, fmtCount } from '$lib/utm-charts';
 	import type { ActionData, PageServerData } from './$types';
 
 	let { data, form }: { data: PageServerData; form: ActionData } = $props();
@@ -109,17 +110,33 @@
 	}
 
 	const groupId = (name: string) => `grupa-${slugifyUtm(name)}`;
+
+	/**
+	 * Odcień odcinka paska kanałów: kolor serwisu zmieszany z tłem, od pełnego
+	 * (największy kanał) do jasnego. Kanały nie mają własnych barw — jedyną
+	 * barwą tej strony jest serwis, a kanał poznajesz po nazwie i pozycji
+	 * (legenda idzie w tej samej kolejności co odcinki).
+	 */
+	function shade(index: number, count: number): string {
+		const strength = count <= 1 ? 100 : Math.round(100 - (index * 72) / (count - 1));
+		return `color-mix(in srgb, var(--svc) ${strength}%, var(--color-surface))`;
+	}
 </script>
 
 <svelte:head><title>UTM — Utrata — Aura HUB</title></svelte:head>
 
-<h1 class="page-title">Linki Utrata Dochodu</h1>
-<p class="page-subtitle">
-	Kopiuj link, który pasuje do miejsca, w które go wklejasz — wtedy raport pokaże, skąd przyszli
-	ludzie. Krótki link sam przekierowuje na stronę z parametrami UTM i liczy kliknięcia, więc
-	wklejaj krótki. Do posta na konkretny temat zrób osobny link z wariantem
-	(<span class="mono">utm_content</span>) w <a href="/utm">generatorze</a>.
-</p>
+<header class="ul-head" style="--svc: {data.color}">
+	<div class="ul-head-band">
+		<span class="ul-host">utratadochodu.pl</span>
+		<h1 class="page-title">Linki Utrata Dochodu</h1>
+	</div>
+	<p class="page-subtitle">
+		Kopiuj link, który pasuje do miejsca, w które go wklejasz — wtedy raport pokaże, skąd przyszli
+		ludzie. Krótki link sam przekierowuje na stronę z parametrami UTM i liczy kliknięcia, więc
+		wklejaj krótki. Do posta na konkretny temat zrób osobny link z wariantem
+		(<span class="mono">utm_content</span>) w <a href="/utm">generatorze</a>.
+	</p>
+</header>
 
 <div class="sr-only" aria-live="polite">{announcement}</div>
 
@@ -153,6 +170,54 @@
 		</p>
 		<button class="btn btn-primary ul-tap" type="submit">Utwórz brakujące ({data.missingCount})</button>
 	</form>
+{/if}
+
+{#if data.destination}
+	<section class="card ul-mix" aria-labelledby="ul-mix-title" style="--svc: {data.color}">
+		<div class="ul-mix-head">
+			<h2 id="ul-mix-title">Skąd kliknięcia — 30 dni</h2>
+			{#if data.channels && data.channels.total > 0}
+				<span class="ul-mix-total">
+					<strong>{fmtCount(data.channels.total)}</strong> {clicksWord(data.channels.total)}
+				</span>
+			{/if}
+		</div>
+		{#if !data.channels}
+			<div class="alert alert-warning">{data.clicksError}</div>
+		{:else if data.channels.total > 0}
+			{@const count = data.channels.channels.length}
+			<div
+				class="ul-mix-bar"
+				role="img"
+				aria-label="Udział kanałów w kliknięciach z 30 dni: {data.channels.channels
+					.map((c) => `${c.label} ${c.percent}%`)
+					.join(', ')}"
+			>
+				{#each data.channels.channels as c, i (c.key)}
+					<span
+						style="flex-grow: {c.value}; background: {shade(i, count)}"
+						title="{c.label}: {fmtCount(c.value)} ({c.percent}%)"
+					></span>
+				{/each}
+			</div>
+			<ul class="ul-mix-legend">
+				{#each data.channels.channels as c, i (c.key)}
+					<li>
+						<span class="ul-key" style="background: {shade(i, count)}" aria-hidden="true"></span>
+						<span class="ul-mix-label">{c.label}</span>
+						<strong>{c.percent}%</strong>
+						<span class="ul-mix-num">{fmtCount(c.value)}</span>
+					</li>
+				{/each}
+			</ul>
+			<p class="ul-mix-note">
+				Kliknięcia krótkich linków serwisu spoza archiwum — te same, które liczy raport. Przy każdym
+				linku niżej: ile z nich przypada na niego.
+			</p>
+		{:else}
+			<p class="ul-mix-empty">Brak kliknięć w ostatnich 30 dniach.</p>
+		{/if}
+	</section>
 {/if}
 
 <nav class="ul-jump" aria-label="Przejdź do grupy">
@@ -201,8 +266,10 @@
 			{copyLabel('f' + link.id, '⧉ Kopiuj długi adres')}
 		</button>
 	</details>
-	<div class="ul-clicks faint">
-		Kliknięcia: 7 dni <strong>{link.clicks_7d}</strong> · łącznie <strong>{link.clicks_total}</strong>
+	<div class="ul-clicks">
+		Kliknięcia: 7 dni <strong>{fmtCount(link.clicks_7d)}</strong>
+		{#if link.clicks_30d != null}· 30 dni <strong>{fmtCount(link.clicks_30d)}</strong>{/if}
+		· łącznie <strong>{fmtCount(link.clicks_total)}</strong>
 	</div>
 {/snippet}
 
@@ -274,6 +341,127 @@
 	   adresy łamią się w dowolnym miejscu, żeby nic nie wyjeżdżało w bok. */
 	.ul-tap {
 		min-height: 44px;
+	}
+
+	/* Pasek w kolorze serwisu przy nazwie strony: ten sam, który
+	   utratadochodu.pl ma w generatorze i w raporcie. Tylko przy domenie
+	   i tytule — przy całym wstępie czytał się jak cytat. */
+	.ul-head {
+		margin-bottom: var(--space-6);
+	}
+
+	.ul-head-band {
+		border-left: 4px solid var(--svc);
+		padding-left: var(--space-3);
+		margin-bottom: var(--space-3);
+	}
+
+	.ul-head-band .page-title {
+		margin-bottom: 0;
+	}
+
+	.ul-head .page-subtitle {
+		margin-bottom: 0;
+	}
+
+	.ul-host {
+		display: block;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		color: var(--color-text-muted);
+		margin-bottom: var(--space-1);
+	}
+
+	/* Skąd kliknięcia: jeden cienki pasek 100% w odcieniach koloru serwisu
+	   i legenda z liczbami pod spodem, w tej samej kolejności co odcinki.
+	   Pasek jest znakiem, nie banerem — 8 px. */
+	.ul-mix-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-3);
+		flex-wrap: wrap;
+		margin-bottom: var(--space-3);
+	}
+
+	.ul-mix-head h2 {
+		font-size: var(--text-base);
+		margin: 0;
+	}
+
+	.ul-mix-total {
+		font-size: var(--text-sm);
+		color: var(--color-text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.ul-mix-total strong {
+		color: var(--color-text);
+		font-size: var(--text-lg);
+	}
+
+	.ul-mix-bar {
+		display: flex;
+		gap: 2px;
+		height: 8px;
+		border-radius: 2px;
+		overflow: hidden;
+	}
+
+	/* Obrys w pełnym kolorze serwisu trzyma krawędź jasnych odcinków
+	   (kontrast do tła co najmniej 3:1). */
+	.ul-mix-bar span,
+	.ul-key {
+		box-shadow: inset 0 0 0 1px var(--svc);
+	}
+
+	.ul-mix-bar span {
+		flex-basis: 0;
+		/* Kanał z jednym kliknięciem przy tysiącu innych nadal ma widoczną kreskę. */
+		min-width: 3px;
+	}
+
+	.ul-mix-legend {
+		list-style: none;
+		margin: var(--space-3) 0 0;
+		padding: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-5);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.ul-mix-legend li {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.ul-key {
+		display: inline-block;
+		width: 12px;
+		height: 8px;
+		border-radius: 1px;
+		flex: none;
+	}
+
+	.ul-mix-num {
+		color: var(--color-text-muted);
+	}
+
+	.ul-mix-note {
+		margin: var(--space-3) 0 0;
+		font-size: var(--text-xs);
+		color: var(--color-text-muted);
+		max-width: 68ch;
+	}
+
+	.ul-mix-empty {
+		margin: 0;
+		font-size: var(--text-sm);
+		color: var(--color-text-muted);
 	}
 
 	.ul-create {
@@ -394,7 +582,13 @@
 	}
 
 	.ul-clicks {
+		font-size: var(--text-sm);
+		color: var(--color-text-muted);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.ul-clicks strong {
+		color: var(--color-text);
 	}
 
 	.sr-only {

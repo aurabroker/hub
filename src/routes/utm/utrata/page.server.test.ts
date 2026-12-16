@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UTRATA_LINKS } from '$lib/utm-brand-set';
 import type { BrandSetView } from '$lib/utm-brand-view';
 
@@ -19,6 +19,7 @@ const db = vi.hoisted(() => ({
 	destinations: [] as unknown[],
 	links: [] as unknown[],
 	stats: [] as unknown[],
+	clicks: [] as { link_id: string; clicked_at: string }[],
 	/** Błąd zwracany przez zapytania danej tabeli (do testów błędów load). */
 	errors: new Map<string, { message: string }>(),
 	/** Każde zapytanie: tabela, kolumny i nałożone filtry — żeby sprawdzić warunki, nie tylko wynik. */
@@ -37,6 +38,10 @@ function query(table: string) {
 		if (table === 'utm_destinations') return { data: db.destinations, error: null };
 		if (table === 'utm_links') return { data: isSlugQuery(entry.columns) ? db.existing : db.links, error: null };
 		if (table === 'utm_link_stats') return { data: db.stats, error: null };
+		if (table === 'utm_clicks') {
+			const since = entry.filters.find(([op]) => op === 'gte')?.[2] as string;
+			return { data: db.clicks.filter((c) => c.clicked_at >= since), error: null };
+		}
 		return { data: null, error: null };
 	};
 	const filter =
@@ -53,8 +58,11 @@ function query(table: string) {
 		in: filter('in'),
 		eq: filter('eq'),
 		or: filter('or'),
+		gte: filter('gte'),
 		order: () => q,
 		limit: () => q,
+		// Jedna strona wystarcza — atrapa ma mniej niż 1000 wierszy.
+		range: () => q,
 		maybeSingle: () => Promise.resolve(result()),
 		insert: (row: Record<string, unknown>) => {
 			db.inserts.push(row);
@@ -66,7 +74,10 @@ function query(table: string) {
 	return q;
 }
 
-vi.mock('$lib/server/supabase', () => ({ adminClient: () => ({ from: query }) }));
+vi.mock('$lib/server/supabase', async (importActual) => ({
+	...(await importActual<typeof import('$lib/server/supabase')>()),
+	adminClient: () => ({ from: query })
+}));
 vi.mock('$env/dynamic/public', () => ({ env: {} }));
 vi.mock('$env/dynamic/private', () => ({ env: {} }));
 
@@ -97,6 +108,7 @@ beforeEach(() => {
 	db.destinations = [DEST_UD, DEST_RW];
 	db.links = [];
 	db.stats = [];
+	db.clicks = [];
 	db.errors.clear();
 	db.queries.length = 0;
 });
@@ -267,11 +279,82 @@ describe('load', () => {
 		expect(data.missingCount).toBe(11);
 	});
 
+	describe('skąd kliknięcia — te same kliknięcia, okno i reguła archiwum co generator i raport', () => {
+		type MixData = {
+			color: string;
+			clicksError: string | null;
+			channels: { total: number; channels: { key: string; value: number; percent: number }[] } | null;
+			groups: { items: { def: { slug: string }; link?: { clicks_30d?: number | null } }[] }[];
+		};
+		const NOW = Date.parse('2026-12-16T10:00:00Z');
+
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ['Date'] });
+			vi.setSystemTime(NOW);
+			db.destinations = [DEST_UD, DEST_RW];
+			db.links = [
+				link('ig-bio', { utm_source: 'instagram', archived: false }),
+				link('fb-post', { archived: false }),
+				// Ulotka z archiwum — skanowana dalej, ale nie liczy się nigdzie.
+				link('ulotka', { utm_source: 'qr', utm_medium: 'print', archived: true }),
+				// Link kancelarii — cudzy serwis.
+				link('rw-ads', { destination_id: 'dest-rw', base_url: 'https://rozwod.waw.pl', utm_source: 'google', archived: false })
+			];
+			const at = (link_id: string, clicked_at: string) => ({ link_id, clicked_at });
+			db.clicks = [
+				at('id-ig-bio', '2026-12-16T08:00:00Z'),
+				at('id-ig-bio', '2026-12-15T23:30:00Z'),
+				at('id-ig-bio', '2026-11-20T10:00:00Z'),
+				at('id-fb-post', '2026-12-01T10:00:00Z'),
+				// 16 listopada 10:00 — przed północą 17 listopada (pierwszy z 30 dni): poza oknem,
+				// choć „teraz minus 30 × 24 h" by go policzyło.
+				at('id-fb-post', '2026-11-16T10:00:00Z'),
+				at('id-ulotka', '2026-12-16T09:00:00Z'),
+				at('id-rw-ads', '2026-12-16T09:00:00Z')
+			];
+		});
+
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		it('pasek po kanale z surowych kliknięć serwisu, bez archiwum i bez cudzych linków; kolor serwisu', async () => {
+			const data = (await runLoad()) as unknown as MixData;
+			expect(data.color).toBe('var(--svc-utratadochodu)');
+			expect(data.clicksError).toBeNull();
+			expect(data.channels?.total).toBe(4);
+			expect(data.channels?.channels.map((c) => [c.key, c.value, c.percent])).toEqual([
+				['instagram', 3, 75],
+				['facebook', 1, 25]
+			]);
+			const clicks = db.queries.find((q) => q.table === 'utm_clicks')!;
+			expect(clicks.filters).toContainEqual(['gte', 'clicked_at', '2026-11-16T23:00:00.000Z']);
+		});
+
+		it('przy każdym linku „30 dni" z tych samych kliknięć — sumują się do paska', async () => {
+			const data = (await runLoad()) as unknown as MixData;
+			const bySlug = new Map(data.groups.flatMap((g) => g.items).map((i) => [i.def.slug, i.link?.clicks_30d]));
+			expect(bySlug.get('ig-bio')).toBe(3);
+			expect(bySlug.get('fb-post')).toBe(1);
+		});
+
+		it('błąd odczytu kliknięć → komunikat zamiast paska, zakładka działa, przy linkach bez „30 dni"', async () => {
+			db.errors.set('utm_clicks', { message: 'timeout' });
+			const data = (await runLoad()) as unknown as MixData;
+			expect(data.channels).toBeNull();
+			expect(data.clicksError).toContain('timeout');
+			const ig = data.groups.flatMap((g) => g.items).find((i) => i.def.slug === 'ig-bio');
+			expect(ig?.link?.clicks_30d).toBeNull();
+		});
+	});
+
 	it('lista linków: tylko niezarchiwizowane, przypisane do serwisu albo bez serwisu', async () => {
 		db.destinations = [DEST_UD];
 		await runLoad();
 
-		const list = db.queries.find((q) => q.table === 'utm_links' && !isSlugQuery(q.columns))!;
+		// Lista linków zakładki (kolumny zaczynają się od id, slug) — nie zapytanie
+		// o wszystkie linki dla kliknięć z 30 dni.
+		const list = db.queries.find((q) => q.table === 'utm_links' && q.columns.startsWith('id, slug'))!;
 		expect(list.filters).toContainEqual(['eq', 'archived', false]);
 		expect(list.filters).toContainEqual(['or', 'destination_id.eq.dest-ud,destination_id.is.null']);
 		// Zapytanie o slugi zestawu celowo bez filtra archiwum — zarchiwizowane też blokują slug.

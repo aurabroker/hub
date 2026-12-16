@@ -2,6 +2,7 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { UTRATA_LINKS } from '$lib/utm-brand-set';
 import { buildBrandSetView, type BrandLinkRow } from '$lib/utm-brand-view';
+import { channelMix } from '$lib/utm-charts';
 import Page from './+page.svelte';
 
 /** Strona z modelu zbudowanego tą samą drogą co w `load` (buildBrandSetView). */
@@ -26,7 +27,13 @@ function row(slug: string, extra: Partial<BrandLinkRow> = {}): BrandLinkRow {
 	};
 }
 
-function renderPage(opts: { links?: BrandLinkRow[]; archived?: string[]; shortBase?: string | null } = {}) {
+type Mix = Parameters<typeof channelMix>[0];
+
+const COLOR = 'var(--svc-utratadochodu)';
+
+function renderPage(
+	opts: { links?: BrandLinkRow[]; archived?: string[]; shortBase?: string | null; mix?: Mix | null } = {}
+) {
 	const links = opts.links ?? [];
 	const view = buildBrandSetView({
 		defs: UTRATA_LINKS,
@@ -40,6 +47,9 @@ function renderPage(opts: { links?: BrandLinkRow[]; archived?: string[]; shortBa
 	const data = {
 		destination: { name: 'Utrata Dochodu', base_url: 'https://utratadochodu.pl', short_base: shortBase },
 		shortBase: shortBase ?? 'https://hub.auraexpert.pl',
+		color: COLOR,
+		channels: opts.mix === null ? null : channelMix(opts.mix ?? []),
+		clicksError: opts.mix === null ? 'Nie udało się wczytać kliknięć do wykresu. timeout' : null,
 		...view
 	};
 	return render(Page, { props: { data, form: null } as never }).body;
@@ -123,6 +133,9 @@ describe('strona UTM — Utrata', () => {
 				data: {
 					destination: { name: 'Utrata Dochodu', base_url: 'https://utratadochodu.pl', short_base: 'https://hub.utratadochodu.pl' },
 					shortBase: 'https://hub.utratadochodu.pl',
+					color: COLOR,
+					channels: channelMix([]),
+					clicksError: null,
 					...view
 				},
 				form: null
@@ -142,6 +155,55 @@ describe('strona UTM — Utrata', () => {
 		expect(p).toContain('Powstanie jako: https://hub.utratadochodu.pl/l/ig-bio');
 		expect(p).toContain('Adres z zestawu: https://hub.utratadochodu.pl/l/li-bio');
 		expect(partial.match(/class="ul-url mono(?: svelte-[a-z0-9]+)?"/g)).toHaveLength(1);
+	});
+
+	it('pasek w kolorze serwisu tylko przy domenie i tytule; grupy zestawu bez kolorowych kropek', () => {
+		expect(html).toContain(`class="ul-head`);
+		expect(html).toContain(`style="--svc: ${COLOR}"`);
+		expect(html).toMatch(/<div class="ul-head-band[^"]*"><span class="ul-host[^"]*">utratadochodu\.pl<\/span> <h1/);
+		expect(html).not.toContain('--ch-');
+		expect(html).not.toContain('ul-dot');
+	});
+
+	it('skąd kliknięcia: pasek 100% w odcieniach koloru serwisu, od największego kanału; procenty i liczby jako tekst', () => {
+		const mixed = renderPage({
+			links: full,
+			mix: [
+				{ source: 'facebook', medium: 'social', clicks: 30 },
+				{ source: 'instagram', medium: 'social', clicks: 60 },
+				{ source: 'qr', medium: 'print', clicks: 9 },
+				{ source: 'targi', medium: 'event', clicks: 1 }
+			]
+		});
+		const t = text(mixed);
+		expect(t).toContain('Skąd kliknięcia — 30 dni');
+		expect(t).toContain('100 kliknięć');
+		expect(t).toMatch(/Instagram 60% 60 .*Facebook 30% 30 .*Druk 9% 9 .*Inne 1% 1/);
+		expect(mixed).toContain('aria-label="Udział kanałów w kliknięciach z 30 dni: Instagram 60%, Facebook 30%, Druk 9%, Inne 1%"');
+		// Największy kanał w pełnym kolorze serwisu, najmniejszy najjaśniejszy.
+		expect(mixed).toContain('flex-grow: 60; background: color-mix(in srgb, var(--svc) 100%, var(--color-surface))');
+		expect(mixed).toContain('flex-grow: 1; background: color-mix(in srgb, var(--svc) 28%, var(--color-surface))');
+	});
+
+	it('skąd kliknięcia: bez kliknięć spokojny komunikat, bez paska i bez „0 kliknięć"', () => {
+		expect(plain).toContain('Brak kliknięć w ostatnich 30 dniach.');
+		expect(plain).not.toContain('0 kliknięć');
+		expect(html).not.toContain('class="ul-mix-bar');
+	});
+
+	it('skąd kliknięcia: błąd odczytu → komunikat zamiast paska', () => {
+		const failed = text(renderPage({ links: full, mix: null }));
+		expect(failed).toContain('Nie udało się wczytać kliknięć do wykresu. timeout');
+		expect(failed).not.toContain('Brak kliknięć w ostatnich 30 dniach');
+	});
+
+	it('przy linku: 7 dni, 30 dni (gdy wczytane) i łącznie', () => {
+		const withMonth = text(
+			renderPage({ links: [row('ig-bio', { clicks_7d: 2, clicks_30d: 5, clicks_total: 1234 })] })
+		);
+		expect(withMonth).toContain('Kliknięcia: 7 dni 2 · 30 dni 5 · łącznie 1234');
+		const without = text(renderPage({ links: [row('ig-bio', { clicks_7d: 2, clicks_total: 9 })] }));
+		expect(without).toContain('Kliknięcia: 7 dni 2 · łącznie 9');
 	});
 
 	it('bez short_base: ostrzeżenie, adresy HUB', () => {

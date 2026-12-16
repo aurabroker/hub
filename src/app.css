@@ -24,6 +24,29 @@
 	--c-brak: #94a3b8;
 	--c-inne: #64748b;
 
+	/* Kolor = serwis. Każda domena ma jedną barwę, tę samą w generatorze (/utm),
+	   w raporcie (/utm/raport) i na zakładce Utraty: pasek grupy, seria na
+	   wykresie, próbka w legendzie. Kolor rozwiązuje jedno miejsce —
+	   `serviceColor()` w src/lib/utm.ts (lista SERVICE_COLOR_CODES). Serwis bez
+	   własnej zmiennej dostaje barwę zapasową --svc-reserve-*, odciętą od barw
+	   serwisów — nigdy paletę --data-*, bo ta powtarza odcienie serwisów.
+	   Odcienie dobrane skryptem (siedem serwisów, szarość, dwie barwy zapasowe):
+	   najmniejsza różnica dwóch barw (CIEDE2000) 16,2 przy zwykłym widzeniu
+	   i co najmniej 9,9 przy symulacji protanopii, deuteranopii i tritanopii;
+	   każda ma kontrast co najmniej 3:1 do tła (pasek, słupek). Jako kolor
+	   tekstu ich nie używamy. Rodzina barwy jest ta sama w obu motywach —
+	   „bordowy" Rozwód ma zostać bordowy, a nie zmienić się w róż. */
+	--svc-utratadochodu: #d97706;
+	--svc-rozwod: #a92555;
+	--svc-auraexpert: #482484;
+	--svc-auraconsulting: #17675d;
+	--svc-grupowe: #2563eb;
+	--svc-gwarancje: #577325;
+	--svc-beautypolisa: #933f9b;
+	--svc-inne: #7b7e85;
+	--svc-reserve-1: #0e90a8;
+	--svc-reserve-2: #6e381d;
+
 	/* Maksymalna szerokość treści. Panel jest listą tabel, a wiersz rozciągnięty
 	   na 2500 px monitora zmusza oko do wędrówki przez pustkę między kolumnami.
 	   1360 px mieści siedem kolumn bez ściskania i bez rozłażenia. */
@@ -108,6 +131,20 @@
 	--c-grupowe: #60a5fa;
 	--c-brak: #64748b;
 	--c-inne: #cbd5e1;
+
+	/* Serwisy na ciemnym tle: jaśniejsze warianty tej samej rodziny (wyjątek:
+	   „Inne" celowo ciemniejsze — ma być najcichsze). Najmniejsza różnica
+	   15,1 przy zwykłym widzeniu, co najmniej 10,4 przy wadach widzenia barw. */
+	--svc-utratadochodu: #f59e0b;
+	--svc-rozwod: #df5d74;
+	--svc-auraexpert: #9961e7;
+	--svc-auraconsulting: #52f4d4;
+	--svc-grupowe: #60a5fa;
+	--svc-gwarancje: #a1c876;
+	--svc-beautypolisa: #c877ac;
+	--svc-inne: #5c6b7a;
+	--svc-reserve-1: #a6d8f1;
+	--svc-reserve-2: #96624e;
 }
 
 :root[data-theme='dark'] .badge-success {
@@ -875,6 +912,90 @@ a {
 	border-color: var(--color-success);
 	background: color-mix(in srgb, var(--color-success) 12%, transparent);
 	color: var(--color-success);
+}
+
+/* Grupa serwisu (generator /utm, raport /utm/raport): jedna ramka na domenę.
+   Kolor serwisu (`--svc`, ustawiany na sekcji z serviceColor) niesie wyłącznie
+   pasek z lewej — po nim poznajesz serwis, zanim przeczytasz nazwę. Reszta
+   ramki zostaje neutralna: kolor znaczy „który serwis", a nie zdobi.
+   Lewe rogi są proste: 4-pikselowy pasek na zaokrąglonym rogu zwężał się
+   w klin tam, gdzie spotykał jednopikselową ramkę. */
+.service-group {
+	border-left: 4px solid var(--svc, var(--svc-inne));
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
+	margin-bottom: var(--space-5);
+	/* Pasek górny jest przyklejony — bez jego wysokości skok z chipa
+	   chował nagłówek grupy (nazwę serwisu i domenę) pod paskiem. */
+	scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
+}
+
+/* Nazwa, domena i liczba linków na wspólnej linii bazowej — mniejsza „(6)"
+   nie podskakuje nad tekst. */
+.service-group h3 {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.group-host {
+	font-weight: 400;
+	color: var(--color-text-muted);
+}
+
+/* Próbka koloru serwisu: kwadrat, bo serwis na wykresie to słupek, a nie
+   punkt. Ten sam znak w skrótach do serwisów, w legendzie i w tabeli leadów;
+   nagłówek grupy ma zamiast niego pasek z lewej. */
+.swatch {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border-radius: 2px;
+	background: var(--svc, var(--svc-inne));
+	flex: none;
+}
+
+/* Legenda serwisów pod wykresem, zarazem skróty do tabel. Liczba przy nazwie
+   — kolor nigdy nie jest jedynym nośnikiem informacji. */
+.legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-4);
+	margin-top: var(--space-2);
+}
+
+.legend-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: var(--text-sm);
+	color: var(--color-text);
+	text-decoration: none;
+	/* Cel dotyku na telefonie (32 px) z odstępu w pionie, a nie z przerwy
+	   między rzędami — legenda zostaje zwarta. */
+	padding: 6px 0;
+}
+
+/* Serwis bez kliknięć w oknie: pusta ramka zamiast próbki i wyszarzona
+   nazwa — na wykresie go nie ma, ale skrót do tabeli zostaje. */
+.legend-item.is-zero {
+	color: var(--color-text-muted);
+}
+
+.legend-item.is-zero .swatch {
+	background: transparent;
+	box-shadow: inset 0 0 0 1.5px var(--svc, var(--svc-inne));
+}
+
+a.legend-item:hover {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.legend-num {
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
 }
 
 /* Długa lista dostaje własne okno przewijania i przyklejony nagłówek —

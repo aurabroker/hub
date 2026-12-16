@@ -602,6 +602,24 @@ reguł, które łatwo złamać przy dokładaniu kolejnego ekranu.
 11. **Dopisek pod metryką dosuwamy do dołu** (`.kpi-sub`, `margin-top: auto`).
     Bez tego, gdy sąsiednia karta jest wyższa (np. ma dwuliniowy podpis), dopiski
     kończą się na różnych wysokościach i rząd robi się poszarpany.
+12. **Kolor w module UTM znaczy „serwis".** Każda domena ma jedną barwę
+    (`--svc-*` w `src/app.css`, rozwiązywaną wyłącznie przez `serviceColor()`
+    w `src/lib/utm.ts`): pasek grupy w generatorze i raporcie, seria na wykresie
+    dziennym, próbka w legendzie, pasek przy tytule zakładki Utraty. Rodzina
+    barwy jest ta sama w obu motywach. Nic innego w module nie dostaje barwy:
+    kanały ruchu (Instagram, Druk…) poznajesz po nazwie, a pasek „Skąd
+    kliknięcia" rysujemy odcieniami koloru serwisu. Nowy serwis dopisz do
+    `SERVICE_COLOR_CODES` i daj mu `--svc-{kod}` w obu motywach — do tego czasu
+    dostaje barwę zapasową (`--svc-reserve-*`), nigdy paletę `--data-*`, która
+    powtarza odcienie serwisów. `src/lib/utm-colors.test.ts` pilnuje, żeby każdy
+    serwis z migracji miał barwę, żeby każda miała kontrast co najmniej 3:1 do
+    tła i żeby dwie barwy różniły się o co najmniej 15 (CIEDE2000).
+13. **Liczby kliknięć mówią, z jakiego okna są.** Kliknięcia „od początku"
+    (tabele raportu, kafelek) i „z 30 dni" (wykres, sparkline, pasek kanałów,
+    pasek „klik. → wejścia") stoją na jednej stronie, więc każda ma podpis
+    okna. Wszystkie liczby z 30 dni pochodzą z tych samych surowych kliknięć
+    (`loadRecentClicks`, 30 dni warszawskich od północy) i pomijają linki
+    z archiwum (`countedClicks`) — tak jak kliknięcia od początku w raporcie.
 
 ## RODO (wymóg twardy)
 

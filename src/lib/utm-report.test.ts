@@ -38,6 +38,7 @@ type ReportInput = {
 	stats?: Map<string, ReportLinkStats>;
 	attributions?: ReportAttribution[];
 	entries?: ReportEntry[];
+	recentClicks?: Map<string, number>;
 };
 
 function report(input: ReportInput) {
@@ -232,12 +233,39 @@ describe('buildServiceReport', () => {
 				['c', { clicks_total: 2 }]
 			]),
 			entries: [entry('utratadochodu.pl', 'wiosna', 10)],
-			attributions: [{ utm_source: 'facebook', utm_medium: 'social', utm_campaign: 'wiosna', landing_url: 'https://utratadochodu.pl/' }]
+			attributions: [{ utm_source: 'facebook', utm_medium: 'social', utm_campaign: 'wiosna', landing_url: 'https://utratadochodu.pl/' }],
+			recentClicks: new Map([
+				['a', 2],
+				['c', 1]
+			])
 		});
-		expect(groups[0].totals).toEqual({ campaigns: 2, clicks: 4, entries: 10, leads: 1 });
-		expect(groups[1].totals).toEqual({ campaigns: 1, clicks: 2, entries: 0, leads: 0 });
+		expect(groups[0].totals).toEqual({ campaigns: 2, clicks: 4, clicks_30d: 2, entries: 10, leads: 1 });
+		expect(groups[1].totals).toEqual({ campaigns: 1, clicks: 2, clicks_30d: 1, entries: 0, leads: 0 });
 		// „wiosna" jest w obu serwisach — w sumie to jedna nazwa kampanii.
-		expect(totals).toEqual({ campaigns: 2, clicks: 6, entries: 10, leads: 1 });
+		expect(totals).toEqual({ campaigns: 2, clicks: 6, clicks_30d: 3, entries: 10, leads: 1 });
+	});
+
+	it('kliknięcia z 30 dni: suma linków wiersza, bez linków z archiwum — ta sama reguła co kliknięcia od początku', () => {
+		const { groups } = report({
+			links: [
+				link('a', { destination_id: 'd-ud' }),
+				link('b', { destination_id: 'd-ud', utm_content: 'wariant' }),
+				link('arch', { destination_id: 'd-ud', utm_campaign: 'ulotka', utm_source: 'qr', utm_medium: 'print', archived: true })
+			],
+			stats: new Map([
+				['a', { clicks_total: 40 }],
+				['b', { clicks_total: 9 }],
+				['arch', { clicks_total: 500 }]
+			]),
+			recentClicks: new Map([
+				['a', 5],
+				['b', 2],
+				['arch', 50]
+			])
+		});
+		expect(groups).toHaveLength(1);
+		expect(groups[0].items).toEqual([expect.objectContaining({ utm_campaign: 'wiosna', clicks_total: 49, clicks_30d: 7 })]);
+		expect(groups[0].totals.clicks_30d).toBe(7);
 	});
 
 	it('w grupie najwięcej ruchu (kliknięcia + wejścia) na górze', () => {

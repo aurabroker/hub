@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import Sparkline from '$lib/components/Sparkline.svelte';
 	import { fmtDateTime } from '$lib/ud/format';
 	import {
 		buildUtmUrl,
@@ -9,6 +10,7 @@
 		shortLinkUrl,
 		slugifyUtm
 	} from '$lib/utm';
+	import { clicksWord, fmtCount } from '$lib/utm-charts';
 	import type { ActionData, PageServerData } from './$types';
 
 	let { data, form }: { data: PageServerData; form: ActionData } = $props();
@@ -116,11 +118,6 @@
 	}
 
 	let editing = $state('');
-
-	/** Kolor serwisu z palety --data-1…6; „Inne adresy" (tone null) zostają szare. */
-	function toneStyle(tone: number | null): string {
-		return tone ? `--tone: var(--data-${tone})` : '--tone: var(--color-text-faint)';
-	}
 
 	const bitlyLeft = $derived(Math.max(data.bitly.limit - data.bitly.used, 0));
 </script>
@@ -329,11 +326,19 @@
 			</span>
 		{/if}
 
+		{#if data.statsError}
+			<div class="alert alert-warning">{data.statsError}</div>
+		{/if}
+
+		{#if data.sparkError}
+			<span class="faint" style="font-size: var(--text-sm)">{data.sparkError}</span>
+		{/if}
+
 		{#if data.linkGroups.length > 1}
 			<nav class="group-jump" aria-label="Przejdź do serwisu">
 				{#each data.linkGroups as group (group.key)}
-					<a class="chip-filter" href="#{group.anchor}" style={toneStyle(group.tone)}>
-						<span class="tone-dot" aria-hidden="true"></span>{group.name}
+					<a class="chip-filter" href="#{group.anchor}" style="--svc: {group.color}">
+						<span class="swatch" aria-hidden="true"></span>{group.name}
 						<span class="faint">{group.links.length}</span>
 					</a>
 				{/each}
@@ -343,12 +348,30 @@
 </div>
 
 {#each data.linkGroups as group (group.key)}
-	<section class="table-wrap service-group" id={group.anchor} style={toneStyle(group.tone)}>
+	<section class="table-wrap service-group" id={group.anchor} style="--svc: {group.color}">
 		<div class="table-toolbar">
 			<h3>
-				<span class="tone-dot" aria-hidden="true"></span>{group.name}{#if group.host}<span class="group-host"> · {group.host}</span>{/if}
+				{group.name}{#if group.host}<span class="group-host"> · {group.host}</span>{/if}
 				<span class="faint">({group.links.length})</span>
 			</h3>
+			{#if group.clicks30 !== null}
+				<div class="group-spark">
+					{#if group.spark}
+						<Sparkline
+							data={group.spark}
+							color={group.color}
+							width={120}
+							height={24}
+							yMax={data.sparkMax}
+							label="{group.name}: kliknięcia dziennie, ostatnie {data.chartDays} dni"
+						/>
+					{/if}
+					<span class="group-spark-num">
+						<strong>{fmtCount(group.clicks30)}</strong>
+						{clicksWord(group.clicks30)} / {data.chartDays} dni
+					</span>
+				</div>
+			{/if}
 		</div>
 		<div class="table-scroll">
 			<table class="tbl group-table">
@@ -556,36 +579,19 @@
 		text-decoration: none;
 	}
 
-	/* Serwis rozpoznajesz po kolorze paska z lewej i kropce w nagłówku —
-	   ten sam kolor w generatorze i w raporcie. */
-	.service-group {
-		border-left: 3px solid var(--tone);
-		margin-bottom: var(--space-5);
-		/* Pasek górny jest przyklejony — bez jego wysokości skok z chipa
-		   chował nagłówek grupy (nazwę serwisu i domenę) pod paskiem. */
-		scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
-	}
-
-	.service-group h3 {
+	/* Kliknięcia serwisu z 30 dni w nagłówku grupy: kształt (sparkline) i liczba.
+	   Pasek grupy i kolory — wspólne style .service-group w src/app.css. */
+	.group-spark {
 		display: flex;
-		align-items: baseline;
-		gap: 6px;
-		flex-wrap: wrap;
-	}
-
-	.tone-dot {
-		display: inline-block;
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--tone);
-		flex: none;
-		align-self: center;
-	}
-
-	.group-host {
-		font-weight: 400;
+		align-items: center;
+		gap: var(--space-3);
+		font-size: var(--text-sm);
 		color: var(--color-text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.group-spark-num strong {
+		color: var(--color-text);
 	}
 
 	/* Tabele serwisów stoją jedna pod drugą, więc kolumny mają się zgadzać.

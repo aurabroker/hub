@@ -2,7 +2,9 @@ import { error, fail } from '@sveltejs/kit';
 import { adminClient } from '$lib/server/supabase';
 import { shortLinkBaseFor, shortLinkFor } from '$lib/server/utm';
 import { createMissingBrandLinks } from '$lib/server/utm-brand';
-import { destinationForLink, type ShortBaseDestination } from '$lib/utm';
+import { clicksErrorMessage, loadClickLinks, loadRecentClicks } from '$lib/server/utm-clicks';
+import { destinationForLink, serviceColor, type ShortBaseDestination } from '$lib/utm';
+import { channelMix, clicksByLink, countedClicks } from '$lib/utm-charts';
 import { UTRATA_DESTINATION_CODE, UTRATA_LINKS } from '$lib/utm-brand-set';
 import { buildBrandSetView, linksWord, type BrandLinkRow } from '$lib/utm-brand-view';
 import type { Actions, PageServerLoad } from './$types';
@@ -22,13 +24,18 @@ export const load: PageServerLoad = async ({ url }) => {
 
 	const [
 		{ data: destinationRows, error: destinationsError },
-		{ data: setSlugRows, error: setSlugsError }
+		{ data: setSlugRows, error: setSlugsError },
+		recent
 	] = await Promise.all([
 		// `*`, a nie lista kolumn: bez migracji short_base zapytanie o tę kolumnę
 		// padłoby, a zakładka ma działać także wtedy (z adresem HUB).
 		db.from('utm_destinations').select('*'),
 		// Wszystkie linki o slugach zestawu — także zarchiwizowane i innych serwisów.
-		db.from('utm_links').select('slug, archived').in('slug', SET_SLUGS)
+		db.from('utm_links').select('slug, archived').in('slug', SET_SLUGS),
+		// Pasek „Skąd kliknięcia" i „30 dni" przy linkach: te same kliknięcia,
+		// to samo okno (30 dni warszawskich) i ta sama reguła archiwum co
+		// sparkline w generatorze i wykres w raporcie. Błąd nie wywraca zakładki.
+		Promise.all([loadRecentClicks(db), loadClickLinks(db)]).catch((e) => new Error(clicksErrorMessage(e)))
 	]);
 	// Błąd bazy ma być błędem, a nie pustą listą: z pustych danych wyszłoby
 	// „końcówka zajęta” przy każdej pozycji i zero kliknięć.
@@ -38,6 +45,26 @@ export const load: PageServerLoad = async ({ url }) => {
 	const destination = destinations.find((d) => d.code === UTRATA_DESTINATION_CODE) ?? null;
 
 	let rows: BrandLinkRow[] = [];
+	/**
+	 * Kliknięcia z 30 dni wszystkich linków serwisu spoza archiwum (nie tylko
+	 * z listy poniżej) — po kanale do paska i po linku do wierszy.
+	 */
+	let channels: ReturnType<typeof channelMix> | null = null;
+	let recent30 = new Map<string, number>();
+	if (destination && !(recent instanceof Error)) {
+		const [clicks, clickLinks] = recent;
+		const ours = countedClicks(clicks, clickLinks).filter(
+			({ link }) => destinationForLink(link, destinations)?.id === destination.id
+		);
+		recent30 = clicksByLink(ours.map(({ click }) => click));
+		channels = channelMix(
+			[...recent30].map(([id, n]) => {
+				const link = clickLinks.get(id)!;
+				return { source: link.utm_source, medium: link.utm_medium, clicks: n };
+			})
+		);
+	}
+
 	if (destination) {
 		// Linki serwisu: przypisane po destination_id albo wpisane ręcznie (bez
 		// destination_id) i dopasowane po hoście — jak w destinationForLink.
@@ -80,7 +107,8 @@ export const load: PageServerLoad = async ({ url }) => {
 				created_at: link.created_at,
 				...shortLinkFor(link, destinations, url.origin),
 				clicks_7d: Number(stats?.clicks_7d ?? 0),
-				clicks_total: Number(stats?.clicks_total ?? 0)
+				clicks_total: Number(stats?.clicks_total ?? 0),
+				clicks_30d: channels ? (recent30.get(link.id) ?? 0) : null
 			};
 		});
 	}
@@ -93,6 +121,11 @@ export const load: PageServerLoad = async ({ url }) => {
 					short_base: destination.short_base ?? null
 				}
 			: null,
+		/** Kolor serwisu — ten sam co w generatorze i w raporcie. */
+		color: serviceColor(UTRATA_DESTINATION_CODE),
+		/** Null, gdy kliknięć nie udało się wczytać (komunikat w clicksError). */
+		channels,
+		clicksError: recent instanceof Error ? recent.message : null,
 		/** Baza krótkich adresów serwisu — do podglądu adresu brakującej pozycji. */
 		shortBase: shortLinkBaseFor(destination, url.origin),
 		...buildBrandSetView({

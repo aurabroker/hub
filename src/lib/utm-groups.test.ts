@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+	destinationColors,
 	destinationForHost,
 	groupLinksByDestination,
+	OTHER_GROUP_COLOR,
 	OTHER_GROUP_KEY,
 	OTHER_GROUP_NAME,
+	serviceColor,
 	sortDestinations
 } from './utm';
 
@@ -49,19 +52,23 @@ describe('groupLinksByDestination', () => {
 		expect(last.key).toBe(OTHER_GROUP_KEY);
 		expect(last.name).toBe(OTHER_GROUP_NAME);
 		expect(last.host).toBeNull();
-		expect(last.tone).toBeNull();
+		expect(last.color).toBe(OTHER_GROUP_COLOR);
 		expect(last.items.map((l) => l.id)).toEqual(['x', 'y']);
 	});
 
-	it('nagłówek grupy: nazwa, host bez www., kotwica i stały kolor z pozycji serwisu', () => {
+	it('nagłówek grupy: nazwa, host bez www., kotwica i kolor serwisu', () => {
 		const [ud, rozwod] = groupLinksByDestination(
 			[link('u', 'https://utratadochodu.pl'), link('r', 'https://rozwod.waw.pl')],
 			DESTINATIONS
 		);
-		expect(ud).toMatchObject({ host: 'utratadochodu.pl', anchor: 'serwis-utratadochodu', tone: 1 });
-		// Kolor liczony z pełnej listy (UD 1, grupowe 2, rozwód 3), nie z widocznych grup —
-		// ten sam serwis ma ten sam kolor niezależnie od filtra.
-		expect(rozwod).toMatchObject({ host: 'rozwod.waw.pl', anchor: 'serwis-rozwod', tone: 3 });
+		expect(ud).toMatchObject({ host: 'utratadochodu.pl', anchor: 'serwis-utratadochodu', color: 'var(--svc-utratadochodu)' });
+		expect(rozwod).toMatchObject({ host: 'rozwod.waw.pl', anchor: 'serwis-rozwod', color: 'var(--svc-rozwod)' });
+	});
+
+	it('serwis bez własnej barwy dostaje barwę zapasową z pełnej listy, nie z widocznych grup', () => {
+		const NOWY = { id: 'd-nw', code: 'nowy-serwis', name: 'Nowy serwis', base_url: 'https://nowy.pl', sort_order: 70 };
+		const groups = groupLinksByDestination([link('n', 'https://nowy.pl')], [...DESTINATIONS, NOWY]);
+		expect(groups[0].color).toBe('var(--svc-reserve-1)');
 	});
 
 	it('zachowuje kolejność linków w grupie (najnowsze na górze z zapytania)', () => {
@@ -106,5 +113,38 @@ describe('destinationForHost', () => {
 		expect(destinationForHost('app.utratadochodu.pl', DESTINATIONS)).toBeNull();
 		expect(destinationForHost('', DESTINATIONS)).toBeNull();
 		expect(destinationForHost(null, DESTINATIONS)).toBeNull();
+	});
+});
+
+describe('serviceColor', () => {
+	it('serwis z własną barwą → --svc-{kod}, bez zapasu z palety --data-* (ta powtarza odcienie serwisów)', () => {
+		expect(serviceColor('utratadochodu')).toBe('var(--svc-utratadochodu)');
+		expect(serviceColor('Beautypolisa', 3)).toBe('var(--svc-beautypolisa)');
+	});
+
+	it('serwis bez własnej barwy → barwa zapasowa, cyklicznie', () => {
+		expect(serviceColor('nowy-serwis', 1)).toBe('var(--svc-reserve-1)');
+		expect(serviceColor('nowy-serwis', 2)).toBe('var(--svc-reserve-2)');
+		expect(serviceColor('nowy-serwis', 3)).toBe('var(--svc-reserve-1)');
+	});
+
+	it('bez kodu i bez numeru zapasu → szarość „Inne adresy"', () => {
+		expect(serviceColor(null)).toBe('var(--svc-inne)');
+		expect(OTHER_GROUP_COLOR).toBe('var(--svc-inne)');
+		expect(serviceColor('nowy-serwis')).toBe('var(--svc-inne)');
+	});
+
+	it('kod z bazy nie trafia do atrybutu style — tylko kody z zamkniętej listy', () => {
+		expect(serviceColor('x;}body{color:red', 1)).toBe('var(--svc-reserve-1)');
+	});
+
+	it('destinationColors: znane serwisy po kodzie, zapas kolejno dla pozostałych w kolejności sort_order', () => {
+		const A = { id: 'd-a', code: 'alfa', name: 'Alfa', base_url: 'https://alfa.pl', sort_order: 70 };
+		const B = { id: 'd-b', code: 'beta', name: 'Beta', base_url: 'https://beta.pl', sort_order: 5 };
+		const colors = destinationColors([...DESTINATIONS, A, B]);
+		expect(colors.get('d-ud')).toBe('var(--svc-utratadochodu)');
+		expect(colors.get('d-rw')).toBe('var(--svc-rozwod)');
+		expect(colors.get('d-b')).toBe('var(--svc-reserve-1)');
+		expect(colors.get('d-a')).toBe('var(--svc-reserve-2)');
 	});
 });

@@ -14,13 +14,20 @@
 		color = 'var(--data-1)',
 		width = 132,
 		height = 30,
-		label = 'Przebieg ostatnich dni'
+		label = 'Przebieg ostatnich dni',
+		yMax
 	}: {
 		data: number[];
 		color?: string;
 		width?: number;
 		height?: number;
 		label?: string;
+		/**
+		 * Wspólna skala dla kilku sparkline'ów obok siebie: oś od zera do yMax.
+		 * Bez niej każdy wykres skaluje się do własnego min–max, więc serwis
+		 * z czterema kliknięciami rysuje szpilki tak wysokie jak serwis z dwustoma.
+		 */
+		yMax?: number;
 	} = $props();
 
 	/** Margines pionowy, żeby linia przy maksimum nie była ucięta przez krawędź. */
@@ -32,8 +39,9 @@
 		const values = data.filter((v) => Number.isFinite(v));
 		if (values.length === 0) return [];
 
-		const min = Math.min(...values);
-		const max = Math.max(...values);
+		const shared = yMax !== undefined && yMax > 0;
+		const min = shared ? 0 : Math.min(...values);
+		const max = shared ? Math.max(yMax, ...values) : Math.max(...values);
 		const zakres = max - min;
 		const innerH = height - PAD * 2;
 		// Przy jednym punkcie albo płaskiej serii rysujemy linię w połowie

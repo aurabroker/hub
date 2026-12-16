@@ -213,20 +213,84 @@ export type GroupDestination = ShortBaseDestination & {
 };
 
 /**
- * Grupa „jeden serwis, jedna tabela". `tone` to numer barwy z palety
- * `--data-1`…`--data-6`, liczony z pozycji serwisu na pełnej liście, więc ten
- * sam serwis ma ten sam kolor w generatorze i w raporcie. „Inne adresy" barwy
- * nie mają (null).
+ * Serwisy z własną barwą `--svc-{kod}` w src/app.css (w obu motywach). Test
+ * (utm-colors.test.ts) pilnuje, żeby każdy kod z tej listy miał zmienną w obu
+ * blokach motywu i żeby każdy serwis z migracji był na liście.
+ */
+export const SERVICE_COLOR_CODES = [
+	'utratadochodu',
+	'rozwod',
+	'auraexpert',
+	'auraconsulting',
+	'grupowe',
+	'gwarancje',
+	'beautypolisa'
+] as const;
+
+/**
+ * Ile barw zapasowych (`--svc-reserve-1`…) ma src/app.css. Zapas jest odcięty
+ * od barw serwisów (CIEDE2000 co najmniej 15 od każdej w obu motywach), więc
+ * nowy serwis bez własnej zmiennej nie dostanie przypadkiem koloru innego.
+ */
+export const RESERVE_COLOR_COUNT = 2;
+
+const KNOWN_SERVICE_COLORS: ReadonlySet<string> = new Set(SERVICE_COLOR_CODES);
+
+/**
+ * Kolor serwisu — jedyne miejsce, które go rozwiązuje. Serwis z listy
+ * SERVICE_COLOR_CODES ma własną zmienną `--svc-{kod}`. Serwis dodany później
+ * w słownikach, bez własnej zmiennej, dostaje barwę zapasową
+ * `--svc-reserve-{n}` (numer nadaje destinationColors). Bez kodu i bez numeru
+ * zapasu — grupa „Inne adresy" — szarość `--svc-inne`.
+ *
+ * Do atrybutu style trafia wyłącznie kod z zamkniętej listy, nigdy wartość
+ * z bazy.
+ */
+export function serviceColor(code: string | null | undefined, reserve?: number | null): string {
+	const slug = slugifyUtm(code);
+	if (slug && KNOWN_SERVICE_COLORS.has(slug)) return `var(--svc-${slug})`;
+	if (reserve && reserve > 0) return `var(--svc-reserve-${((reserve - 1) % RESERVE_COLOR_COUNT) + 1})`;
+	return 'var(--svc-inne)';
+}
+
+/** Kolor grupy „Inne adresy" (linki i kampanie bez serwisu). */
+export const OTHER_GROUP_COLOR = serviceColor(null);
+
+/**
+ * Kolor każdego serwisu z pełnej listy. Serwisy bez własnej zmiennej dostają
+ * kolejne barwy zapasowe w kolejności sort_order. Liczone z pełnej listy,
+ * a nie z widocznych grup — ten sam serwis ma ten sam kolor niezależnie od
+ * filtra.
+ */
+export function destinationColors<D extends GroupDestination>(destinations: readonly D[]): Map<string, string> {
+	let reserve = 0;
+	return new Map(
+		sortDestinations(destinations).map((d) => {
+			const known = KNOWN_SERVICE_COLORS.has(slugifyUtm(d.code));
+			return [d.id, serviceColor(d.code, known ? null : ++reserve)];
+		})
+	);
+}
+
+/**
+ * Grupa „jeden serwis, jedna tabela". `color` to kolor serwisu
+ * (serviceColor) — ten sam w generatorze, w raporcie i na wykresach;
+ * „Inne adresy" są szare.
  */
 export type DestinationGroup<D extends GroupDestination, T> = {
 	key: string;
 	anchor: string;
 	name: string;
 	host: string | null;
-	tone: number | null;
+	color: string;
 	destination: D | null;
 	items: T[];
 };
+
+/** Kotwica grupy serwisu na stronie (`#serwis-utratadochodu`). */
+export function destinationAnchor(destination: Pick<GroupDestination, 'id' | 'code' | 'name'>): string {
+	return `serwis-${slugifyUtm(destination.code || destination.name) || destination.id}`;
+}
 
 /** Serwisy w kolejności sort_order, przy remisie po nazwie. Nie zmienia wejścia. */
 export function sortDestinations<D extends GroupDestination>(destinations: readonly D[]): D[] {
@@ -261,27 +325,29 @@ export function groupByDestination<D extends GroupDestination, T>(
 		else byId.set(destination.id, [item]);
 	}
 
+	const colors = destinationColors(sorted);
 	const groups: DestinationGroup<D, T>[] = [];
-	sorted.forEach((destination, index) => {
+	for (const destination of sorted) {
 		const bucket = byId.get(destination.id);
-		if (!bucket?.length) return;
+		if (!bucket?.length) continue;
+		const color = colors.get(destination.id)!;
 		groups.push({
 			key: destination.id,
-			anchor: `serwis-${slugifyUtm(destination.code || destination.name) || destination.id}`,
+			anchor: destinationAnchor(destination),
 			name: destination.name,
 			host: siteHost(destination.base_url),
-			tone: (index % 6) + 1,
+			color,
 			destination,
 			items: bucket
 		});
-	});
+	}
 	if (other.length) {
 		groups.push({
 			key: OTHER_GROUP_KEY,
 			anchor: `serwis-${OTHER_GROUP_KEY}`,
 			name: OTHER_GROUP_NAME,
 			host: null,
-			tone: null,
+			color: OTHER_GROUP_COLOR,
 			destination: null,
 			items: other
 		});
