@@ -1,7 +1,14 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { fmtDateTime } from '$lib/ud/format';
-	import { buildUtmUrl, shortLinkUrl, slugifyUtm } from '$lib/utm';
+	import {
+		buildUtmUrl,
+		outOfDictionary,
+		parseCustomSlug,
+		resolveShortBase,
+		shortLinkUrl,
+		slugifyUtm
+	} from '$lib/utm';
 	import type { ActionData, PageServerData } from './$types';
 
 	let { data, form }: { data: PageServerData; form: ActionData } = $props();
@@ -16,8 +23,21 @@
 	let term = $state('');
 	let extraParams = $state('');
 	let label = $state('');
+	let customSlug = $state('');
 
 	const chosen = $derived(data.destinations.find((d) => d.id === destinationId));
+
+	// Ostrzeżenia „spoza słownika" — tylko podpowiedź, zapis nie jest blokowany.
+	const sourceWarning = $derived(outOfDictionary('source', source, data.presets));
+	const mediumWarning = $derived(outOfDictionary('medium', medium, data.presets));
+
+	/** Własna końcówka po normalizacji i podgląd krótkiego adresu (z domeną marki serwisu). */
+	const customSlugCheck = $derived(parseCustomSlug(customSlug));
+	const customSlugPreview = $derived(
+		customSlugCheck.ok && customSlugCheck.slug
+			? shortLinkUrl(resolveShortBase(chosen, data.shortBase), customSlugCheck.slug)
+			: ''
+	);
 
 	/** Adres bazowy: serwis ze słownika plus opcjonalna ścieżka dopisana ręcznie. */
 	const baseUrl = $derived.by(() => {
@@ -119,6 +139,9 @@
 {#if form?.success}
 	<div class="alert alert-success">{form.success}</div>
 {/if}
+{#if form && 'warning' in form && form.warning}
+	<div class="alert alert-warning">{form.warning}</div>
+{/if}
 
 <form class="card" method="POST" action="?/create" use:enhance style="border-style: dashed">
 	<h3 style="margin-bottom: var(--space-3)">➕ Nowy link</h3>
@@ -150,6 +173,9 @@
 					<option value={preset.value}>{preset.label}</option>
 				{/each}
 			</datalist>
+			{#if sourceWarning}
+				<span class="form-hint form-hint-warning">⚠ {sourceWarning}</span>
+			{/if}
 		</div>
 		<div class="form-field">
 			<label class="form-label" for="medium">Medium · utm_medium</label>
@@ -159,6 +185,9 @@
 					<option value={preset.value}>{preset.label}</option>
 				{/each}
 			</datalist>
+			{#if mediumWarning}
+				<span class="form-hint form-hint-warning">⚠ {mediumWarning}</span>
+			{/if}
 		</div>
 		<div class="form-field">
 			<label class="form-label" for="campaign">Kampania · utm_campaign</label>
@@ -224,6 +253,22 @@
 		</div>
 	</div>
 
+	<div class="form-row">
+		<div class="form-field">
+			<label class="form-label" for="slug">Własna końcówka (opcjonalnie)</label>
+			<input class="form-input mono" id="slug" name="slug" bind:value={customSlug} placeholder="np. ig, tatuazysta" />
+			{#if !customSlugCheck.ok}
+				<span class="form-hint form-hint-error">{customSlugCheck.error}</span>
+			{:else if customSlugPreview}
+				<span class="form-hint">Krótki adres: <span class="mono">{customSlugPreview}</span></span>
+			{:else}
+				<span class="form-hint">
+					Puste = losowa końcówka. Po zapisaniu nie da się jej zmienić — link mógł trafić do obiegu.
+				</span>
+			{/if}
+		</div>
+	</div>
+
 	<div class="form-field" style="margin-bottom: var(--space-4)">
 		<span class="form-label">Podgląd adresu</span>
 		{#if preview}
@@ -240,7 +285,8 @@
 		{/if}
 	</div>
 
-	<button class="btn btn-primary" type="submit" disabled={!preview}>Zapisz link</button>
+	<!-- Zła własna końcówka blokuje zapis (serwer i tak zwróci 400); ostrzeżenia słownikowe nie. -->
+	<button class="btn btn-primary" type="submit" disabled={!preview || !customSlugCheck.ok}>Zapisz link</button>
 </form>
 
 <div class="table-wrap">
@@ -292,7 +338,7 @@
 			</thead>
 			<tbody>
 				{#each data.links as link (link.id)}
-					{@const shortUrl = shortLinkUrl(data.shortBase, link.slug)}
+					{@const shortUrl = link.short_link}
 					<tr>
 						<td>
 							<strong>{link.label}</strong><br />
@@ -326,7 +372,7 @@
 								<button class="btn btn-ghost" type="button" onclick={() => copy(link.final_url, 'f' + link.id)}>
 									{copied === 'f' + link.id ? '✓' : '⧉'} Adres
 								</button>
-								<button class="btn btn-ghost" type="button" onclick={() => copy(link.short_url_external || shortUrl, 's' + link.id)}>
+								<button class="btn btn-ghost" type="button" onclick={() => copy(link.copy_short, 's' + link.id)}>
 									{copied === 's' + link.id ? '✓' : '⧉'} Krótki
 								</button>
 								<button

@@ -141,6 +141,153 @@ export function shortLinkUrl(base: string, slug: string): string {
 }
 
 /**
+ * Własna końcówka krótkiego linku (np. `ig`, `tatuazysta`). Wpis przechodzi
+ * przez slugifyUtm, więc „Tatuażysta" i „tatuazysta" to ta sama końcówka.
+ * Wzorzec jest podzbiorem tego, co przyjmuje worker domeny marki
+ * (workers/linki-utratadochodu), więc każda własna końcówka działa też tam.
+ */
+export const CUSTOM_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,39}$/;
+
+/**
+ * Czyta pole „Własna końcówka". Puste pole = `slug: null`, czyli losowy slug
+ * jak dotąd. Zwraca błąd, gdy po normalizacji końcówka nie pasuje do wzorca.
+ */
+export function parseCustomSlug(
+	raw: FormDataEntryValue | string | null | undefined
+): { ok: true; slug: string | null } | { ok: false; error: string } {
+	const input = typeof raw === 'string' ? raw.trim() : '';
+	if (!input) return { ok: true, slug: null };
+	const slug = slugifyUtm(input);
+	if (!CUSTOM_SLUG_PATTERN.test(slug)) {
+		return {
+			ok: false,
+			error: 'Własna końcówka: od 2 do 40 znaków — małe litery, cyfry i myślniki, na początku litera albo cyfra'
+		};
+	}
+	return { ok: true, slug };
+}
+
+/** Serwis w roli źródła bazy krótkich linków (wycinek wiersza utm_destinations). */
+export type ShortBaseDestination = {
+	id: string;
+	base_url: string;
+	short_base?: string | null;
+};
+
+/** Host adresu bez „www.", małymi literami. Null, gdy adres nie jest http(s). */
+export function siteHost(src: string | null | undefined): string | null {
+	const url = parseHttpUrl(src);
+	return url ? url.hostname.toLowerCase().replace(/^www\./, '') : null;
+}
+
+/**
+ * Serwis, do którego należy link. Najpierw po destination_id; link bez niego
+ * (adres wpisany ręcznie) dopasowujemy po hoście base_url, bez „www." —
+ * ręczny link na https://www.utratadochodu.pl/kalkulator/ też należy do
+ * serwisu utratadochodu.pl i dostaje jego krótki adres marki.
+ */
+export function destinationForLink<D extends ShortBaseDestination>(
+	link: { destination_id?: string | null; base_url?: string | null },
+	destinations: readonly D[]
+): D | null {
+	if (link.destination_id) {
+		const byId = destinations.find((d) => d.id === link.destination_id);
+		if (byId) return byId;
+	}
+	const host = siteHost(link.base_url);
+	if (!host) return null;
+	return destinations.find((d) => siteHost(d.base_url) === host) ?? null;
+}
+
+/**
+ * Baza krótkiego linku: domena marki serwisu (short_base), a gdy jej nie ma —
+ * baza domyślna przekazana przez wołającego (PUBLIC_SHORT_LINK_BASE albo origin).
+ */
+export function resolveShortBase(
+	destination: { short_base?: string | null } | null | undefined,
+	fallback: string
+): string {
+	return (destination?.short_base || fallback || '').replace(/\/+$/, '');
+}
+
+/**
+ * Podpowiedź „obok czego" w ostrzeżeniu słownikowym. Tylko do tekstu komunikatu —
+ * do słownika te aliasy celowo nie trafiają (powstałyby z nich osobne wiersze raportu).
+ */
+const DICTIONARY_HINTS: Partial<Record<PresetKind, Record<string, string>>> = {
+	source: { fb: 'facebook', fbpage: 'facebook', ig: 'instagram', insta: 'instagram', yt: 'youtube', li: 'linkedin', tt: 'tiktok' },
+	medium: { ppc: 'cpc', paid: 'cpc', mail: 'email', newsletter: 'email', socialmedia: 'social', sm: 'social' }
+};
+
+type PresetLike = { kind: string; value: string; active?: boolean | null };
+
+/**
+ * Wspólny rdzeń ostrzeżeń słownikowych: wartość po slugifyUtm i podpowiedź
+ * „obok czego". Null, gdy wartość jest pusta, znana — albo gdy słownik danego
+ * rodzaju jest pusty. Pusty słownik to prawie na pewno nieudany odczyt
+ * utm_presets, a nie brak wpisów; wtedy lepiej milczeć, niż oznaczyć jako
+ * błędne także „facebook" czy „social".
+ */
+function dictionaryMiss(
+	kind: PresetKind,
+	value: string | null | undefined,
+	presets: readonly PresetLike[]
+): { slug: string; where: string } | null {
+	const slug = slugifyUtm(value);
+	if (!slug) return null;
+	const known = presets.filter((p) => p.kind === kind && p.active !== false).map((p) => p.value);
+	if (!known.length || known.includes(slug)) return null;
+
+	let hint = DICTIONARY_HINTS[kind]?.[slug];
+	if (!hint || !known.includes(hint)) {
+		const prefixed = slug.length >= 2 ? known.filter((k) => k.startsWith(slug) || slug.startsWith(k)) : [];
+		hint = prefixed.length === 1 ? prefixed[0] : undefined;
+	}
+
+	return { slug, where: hint ? `osobno obok „${hint}”` : 'jako osobna wartość' };
+}
+
+/**
+ * Ostrzeżenie „spoza słownika" pod polem generatora: wartość po slugifyUtm nie
+ * ma odpowiednika wśród aktywnych wpisów danego rodzaju. Nie blokuje zapisu —
+ * tylko mówi, że w raportach powstanie osobny wiersz. Podpowiedź bierzemy
+ * z krótkiej mapy aliasów, a bez niej z jedynego wpisu, z którym wartość
+ * dzieli początek (np. „facebook-page" → „facebook").
+ */
+export function outOfDictionary(
+	kind: PresetKind,
+	value: string | null | undefined,
+	presets: readonly PresetLike[]
+): string | null {
+	const miss = dictionaryMiss(kind, value, presets);
+	if (!miss) return null;
+	return `„${miss.slug}” nie ma w słowniku — w raportach wyląduje ${miss.where}. Wybierz wartość z listy albo dodaj ją w Słownikach.`;
+}
+
+/** Nazwa parametru w narzędniku, do komunikatu po zapisie („ze źródłem", „z medium"). */
+const SAVED_WITH: Partial<Record<PresetKind, string>> = {
+	source: 'ze źródłem',
+	medium: 'z medium'
+};
+
+/**
+ * To samo ostrzeżenie po zapisie linku. Parametrów UTM zapisanego linku nie da
+ * się już edytować, więc rada „wybierz z listy" nie ma tu zastosowania —
+ * jedyną poprawką jest archiwizacja i utworzenie linku od nowa (więz
+ * utm_links_params_uniq pomija linki archiwalne).
+ */
+export function outOfDictionaryAfterSave(
+	kind: PresetKind,
+	value: string | null | undefined,
+	presets: readonly PresetLike[]
+): string | null {
+	const miss = dictionaryMiss(kind, value, presets);
+	if (!miss) return null;
+	const param = SAVED_WITH[kind] ?? `z wartością ${kind}`;
+	return `Link zapisano ${param} „${miss.slug}” — w raportach wyląduje ${miss.where}. Jeśli to pomyłka, zarchiwizuj go i utwórz ponownie z wartością ze słownika.`;
+}
+
+/**
  * Dokleja parametry UTM do wszystkich linków http(s) w treści HTML maila.
  * Linki, które już mają utm_source, zostają nietknięte — ręcznie wklejony
  * link z biblioteki UTM ma pierwszeństwo przed automatem.
