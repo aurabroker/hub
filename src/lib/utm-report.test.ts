@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest';
+import { OTHER_GROUP_KEY, type GroupDestination } from './utm';
+import {
+	buildServiceReport,
+	destinationForAttribution,
+	type ReportAttribution,
+	type ReportEntry,
+	type ReportLink,
+	type ReportLinkStats
+} from './utm-report';
+
+const UD = { id: 'd-ud', code: 'utratadochodu', name: 'Utrata dochodu', base_url: 'https://utratadochodu.pl', sort_order: 30 };
+const ROZWOD = { id: 'd-rw', code: 'rozwod', name: 'Rozwód Warszawa', base_url: 'https://rozwod.waw.pl', sort_order: 60 };
+const DESTINATIONS = [ROZWOD, UD];
+
+const link = (id: string, over: Record<string, unknown> = {}) => ({
+	id,
+	destination_id: null as string | null,
+	base_url: 'https://utratadochodu.pl/',
+	utm_source: 'facebook',
+	utm_medium: 'social',
+	utm_campaign: 'wiosna',
+	bitly_clicks: null as number | null,
+	...over
+});
+
+const entry = (host: string, campaign: string, value: number, source = 'facebook', medium = 'social'): ReportEntry => ({
+	host,
+	source,
+	medium,
+	campaign,
+	value
+});
+
+type ReportInput = {
+	links?: ReportLink[];
+	stats?: Map<string, ReportLinkStats>;
+	attributions?: ReportAttribution[];
+	entries?: ReportEntry[];
+};
+
+function report(input: ReportInput) {
+	return buildServiceReport<GroupDestination>({
+		destinations: DESTINATIONS,
+		links: [],
+		stats: new Map(),
+		attributions: [],
+		entries: [],
+		...input
+	});
+}
+
+describe('buildServiceReport', () => {
+	it('ta sama kampania w dwóch serwisach to dwa wiersze w dwóch tabelach', () => {
+		const { groups } = report({
+			links: [
+				link('l1', { destination_id: 'd-ud' }),
+				link('l2', { base_url: 'https://www.rozwod.waw.pl/kontakt' })
+			],
+			stats: new Map([
+				['l1', { clicks_total: 5, last_click_at: '2026-12-01T10:00:00Z' }],
+				['l2', { clicks_total: 2, last_click_at: null }]
+			])
+		});
+		expect(groups.map((g) => g.name)).toEqual(['Utrata dochodu', 'Rozwód Warszawa']);
+		expect(groups[0].items).toEqual([
+			expect.objectContaining({ utm_campaign: 'wiosna', links: 1, clicks_own: 5, clicks_total: 5, only_in_traffic: false })
+		]);
+		expect(groups[1].items[0]).toMatchObject({ utm_campaign: 'wiosna', clicks_total: 2 });
+	});
+
+	it('sumuje linki tej samej kampanii w serwisie: własne, Bitly, ostatnie kliknięcie', () => {
+		const { groups } = report({
+			links: [link('a', { bitly_clicks: 3 }), link('b', { base_url: 'https://utratadochodu.pl/kalkulator/' })],
+			stats: new Map([
+				['a', { clicks_total: '4', last_click_at: '2026-12-01T10:00:00Z' }],
+				['b', { clicks_total: 1, last_click_at: '2026-12-10T10:00:00Z' }]
+			])
+		});
+		expect(groups).toHaveLength(1);
+		expect(groups[0].items[0]).toMatchObject({
+			links: 2,
+			clicks_own: 5,
+			clicks_bitly: 3,
+			clicks_total: 8,
+			last_click_at: '2026-12-10T10:00:00Z'
+		});
+	});
+
+	it('wejścia przypisuje po hoście zdarzenia, nie po samej kampanii', () => {
+		const { groups } = report({
+			links: [link('a'), link('b', { base_url: 'https://rozwod.waw.pl' })],
+			entries: [entry('utratadochodu.pl', 'wiosna', 40), entry('rozwod.waw.pl', 'wiosna', 7)]
+		});
+		const byName = Object.fromEntries(groups.map((g) => [g.name, g.items[0].entries]));
+		expect(byName).toEqual({ 'Utrata dochodu': 40, 'Rozwód Warszawa': 7 });
+	});
+
+	it('kampania tylko z ruchu trafia do tabeli swojego serwisu i jest oznaczona', () => {
+		const { groups } = report({
+			links: [link('a')],
+			entries: [entry('rozwod.waw.pl', 'google-ads-grudzien', 12, 'google', 'cpc')]
+		});
+		const rozwod = groups.find((g) => g.key === 'd-rw')!;
+		expect(rozwod.items).toEqual([
+			expect.objectContaining({
+				utm_campaign: 'google-ads-grudzien',
+				utm_source: 'google',
+				utm_medium: 'cpc',
+				links: 0,
+				clicks_total: 0,
+				entries: 12,
+				only_in_traffic: true
+			})
+		]);
+	});
+
+	it('wejścia bez nazwy kampanii nie tworzą wiersza (np. utm_source=chatgpt.com)', () => {
+		const { groups } = report({ entries: [entry('utratadochodu.pl', '', 9, 'chatgpt-com', '')] });
+		expect(groups).toEqual([]);
+	});
+
+	it('wejścia z mierzonego hosta spoza serwisów idą do „Inne adresy"', () => {
+		const { groups } = report({ entries: [entry('ergo.beautypolisa.eu', 'mailing-ergo', 3, 'newsletter', 'email')] });
+		expect(groups.map((g) => g.key)).toEqual([OTHER_GROUP_KEY]);
+		expect(groups[0].items[0]).toMatchObject({ utm_campaign: 'mailing-ergo', entries: 3 });
+	});
+
+	it('leady przypisuje po hoście landing_url (z www.), nieznany host → „Inne adresy"', () => {
+		const { groups } = report({
+			links: [link('a')],
+			attributions: [
+				{ utm_source: 'facebook', utm_medium: 'social', utm_campaign: 'wiosna', landing_url: 'https://www.utratadochodu.pl/?utm_source=facebook' },
+				{ utm_source: 'facebook', utm_medium: 'social', utm_campaign: 'wiosna', landing_url: 'https://rozwod.waw.pl/' },
+				{ utm_source: 'facebook', utm_medium: 'social', utm_campaign: 'wiosna', landing_url: 'https://obca-strona.pl/' }
+			]
+		});
+		expect(groups.map((g) => [g.key, g.items[0].leads, g.items[0].only_in_traffic])).toEqual([
+			['d-ud', 1, false],
+			['d-rw', 1, true],
+			[OTHER_GROUP_KEY, 1, true]
+		]);
+	});
+
+	it('nagłówek grupy ma własne sumy, a całość — sumy wszystkich grup', () => {
+		const { groups, totals } = report({
+			links: [link('a'), link('b', { utm_campaign: 'lato' }), link('c', { base_url: 'https://rozwod.waw.pl' })],
+			stats: new Map([
+				['a', { clicks_total: 3 }],
+				['b', { clicks_total: 1 }],
+				['c', { clicks_total: 2 }]
+			]),
+			entries: [entry('utratadochodu.pl', 'wiosna', 10)],
+			attributions: [{ utm_source: 'facebook', utm_medium: 'social', utm_campaign: 'wiosna', landing_url: 'https://utratadochodu.pl/' }]
+		});
+		expect(groups[0].totals).toEqual({ campaigns: 2, clicks: 4, entries: 10, leads: 1 });
+		expect(groups[1].totals).toEqual({ campaigns: 1, clicks: 2, entries: 0, leads: 0 });
+		// „wiosna" jest w obu serwisach — w sumie to jedna nazwa kampanii.
+		expect(totals).toEqual({ campaigns: 2, clicks: 6, entries: 10, leads: 1 });
+	});
+
+	it('w grupie najwięcej ruchu (kliknięcia + wejścia) na górze', () => {
+		const { groups } = report({
+			links: [link('a', { utm_campaign: 'mala' }), link('b', { utm_campaign: 'duza' })],
+			stats: new Map([
+				['a', { clicks_total: 1 }],
+				['b', { clicks_total: 2 }]
+			]),
+			entries: [entry('utratadochodu.pl', 'mala', 5)]
+		});
+		expect(groups[0].items.map((r) => r.utm_campaign)).toEqual(['mala', 'duza']);
+	});
+
+	it('wiersze nie niosą obiektu serwisu — ten jest w nagłówku grupy', () => {
+		const { groups } = report({ links: [link('a')] });
+		expect(groups[0].items[0]).not.toHaveProperty('destination');
+	});
+});
+
+describe('destinationForAttribution', () => {
+	const links = new Map([['l-rw', link('l-rw', { base_url: 'https://rozwod.waw.pl' })]]);
+
+	it('host landing_url wygrywa z linkiem', () => {
+		expect(destinationForAttribution({ landing_url: 'https://utratadochodu.pl/', link_id: 'l-rw' }, DESTINATIONS, links)).toBe(UD);
+	});
+
+	it('bez dopasowania hosta bierze serwis linku atrybucji', () => {
+		expect(destinationForAttribution({ landing_url: null, link_id: 'l-rw' }, DESTINATIONS, links)).toBe(ROZWOD);
+	});
+
+	it('null, gdy ani host, ani link nic nie mówią', () => {
+		expect(destinationForAttribution({ landing_url: 'nie-adres', link_id: 'brak' }, DESTINATIONS, links)).toBeNull();
+	});
+});

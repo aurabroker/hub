@@ -117,6 +117,11 @@
 
 	let editing = $state('');
 
+	/** Kolor serwisu z palety --data-1…6; „Inne adresy" (tone null) zostają szare. */
+	function toneStyle(tone: number | null): string {
+		return tone ? `--tone: var(--data-${tone})` : '--tone: var(--color-text-faint)';
+	}
+
 	const bitlyLeft = $derived(Math.max(data.bitly.limit - data.bitly.used, 0));
 </script>
 
@@ -289,9 +294,9 @@
 	<button class="btn btn-primary" type="submit" disabled={!preview || !customSlugCheck.ok}>Zapisz link</button>
 </form>
 
-<div class="table-wrap">
-	<div class="table-toolbar" style="display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap">
-		<h3>{data.filters.showArchived ? 'Archiwum' : 'Linki'} ({data.links.length})</h3>
+<div class="table-wrap links-head">
+	<div class="table-toolbar">
+		<h3>{data.filters.showArchived ? 'Archiwum' : 'Linki'} ({data.linkCount})</h3>
 		<div style="display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap">
 			<form method="GET" style="display: flex; gap: var(--space-2)">
 				<input class="form-input" name="q" value={data.filters.search} placeholder="Szukaj po nazwie, kampanii, adresie" />
@@ -311,7 +316,7 @@
 		</div>
 	</div>
 
-	<div style="padding: 0 var(--space-4) var(--space-3)">
+	<div class="links-head-body">
 		{#if data.bitly.configured}
 			<span class="faint" style="font-size: var(--text-sm)">
 				Bitly: zużyto {data.bitly.used} z {data.bitly.limit} linków w tym miesiącu, zostało {bitlyLeft}.
@@ -323,137 +328,175 @@
 				przyciskiem. Bez tokenu możesz wkleić krótki link ręcznie w edycji.
 			</span>
 		{/if}
-	</div>
 
-	<div class="table-scroll">
-		<table class="tbl">
-			<thead>
-				<tr>
-					<th>Nazwa / kampania</th>
-					<th>Adres z UTM</th>
-					<th>Krótki link</th>
-					<th class="num">Kliknięcia</th>
-					<th>Akcje</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each data.links as link (link.id)}
-					{@const shortUrl = link.short_link}
-					<tr>
-						<td>
-							<strong>{link.label}</strong><br />
-							<span class="mono faint" style="font-size: var(--text-sm)">
-								{link.utm_source} / {link.utm_medium} / {link.utm_campaign}{link.utm_content
-									? ' / ' + link.utm_content
-									: ''}
-							</span>
-							{#if link.notes}<br /><span class="faint" style="font-size: var(--text-sm)">{link.notes}</span>{/if}
-						</td>
-						<td class="mono" style="max-width: 320px; word-break: break-all; font-size: var(--text-sm)">
-							{link.final_url}
-						</td>
-						<td class="mono" style="font-size: var(--text-sm)">
-							{shortUrl}
-							{#if link.short_url_external}
-								<br /><span class="badge badge-muted">Bitly</span> {link.short_url_external}
-							{/if}
-						</td>
-						<td class="num">
-							<strong>{link.clicks_total + (link.bitly_clicks ?? 0)}</strong><br />
-							<span class="faint" style="font-size: var(--text-sm)">
-								własne {link.clicks_total}{link.bitly_id ? ` · Bitly ${link.bitly_clicks ?? 0}` : ''}
-							</span>
-							{#if link.last_click_at}
-								<br /><span class="faint" style="font-size: var(--text-sm)">{fmtDateTime(link.last_click_at)}</span>
-							{/if}
-						</td>
-						<td>
-							<div style="display: flex; gap: 6px; flex-wrap: wrap">
-								<button class="btn btn-ghost" type="button" onclick={() => copy(link.final_url, 'f' + link.id)}>
-									{copied === 'f' + link.id ? '✓' : '⧉'} Adres
-								</button>
-								<button class="btn btn-ghost" type="button" onclick={() => copy(link.copy_short, 's' + link.id)}>
-									{copied === 's' + link.id ? '✓' : '⧉'} Krótki
-								</button>
-								<button
-									class="btn btn-ghost"
-									type="button"
-									onclick={() => {
-										qrLink = { id: link.id, label: link.label, slug: link.slug };
-										qrTarget = 'krotki';
-									}}
-								>▦ QR</button>
-								<button class="btn btn-ghost" type="button" onclick={() => (editing = editing === link.id ? '' : link.id)}>
-									✎ Edytuj
-								</button>
-								{#if data.bitly.configured && !link.bitly_id && !link.archived}
-									<form method="POST" action="?/shorten" use:enhance>
-										<input type="hidden" name="id" value={link.id} />
-										<button class="btn btn-ghost" type="submit" disabled={bitlyLeft <= 0}>
-											Skróć w Bitly
-										</button>
-									</form>
-								{/if}
-								<form method="POST" action="?/archive" use:enhance>
-									<input type="hidden" name="id" value={link.id} />
-									<input type="hidden" name="archived" value={link.archived ? '0' : '1'} />
-									<button class="btn btn-ghost" type="submit">
-										{link.archived ? '↺ Przywróć' : '⌫ Archiwizuj'}
-									</button>
-								</form>
-							</div>
-
-							{#if editing === link.id}
-								<form
-									method="POST"
-									action="?/update"
-									use:enhance={() => async ({ update }) => {
-										editing = '';
-										await update({ reset: false });
-									}}
-									style="margin-top: var(--space-3)"
-								>
-									<input type="hidden" name="id" value={link.id} />
-									<div class="form-field">
-										<label class="form-label" for="label-{link.id}">Nazwa robocza</label>
-										<input class="form-input" id="label-{link.id}" name="label" value={link.label} />
-									</div>
-									<div class="form-field">
-										<label class="form-label" for="notes-{link.id}">Notatka</label>
-										<input class="form-input" id="notes-{link.id}" name="notes" value={link.notes ?? ''} />
-									</div>
-									<div class="form-field">
-										<label class="form-label" for="cat-{link.id}">Sekcja wysyłki</label>
-										<select class="form-select" id="cat-{link.id}" name="category_id">
-											<option value="">— brak —</option>
-											{#each data.categories as category (category.id)}
-												<option value={category.id} selected={category.id === link.category_id}>{category.name}</option>
-											{/each}
-										</select>
-									</div>
-									<div class="form-field">
-										<label class="form-label" for="ext-{link.id}">Krótki link zewnętrzny (Bitly)</label>
-										<input
-											class="form-input mono"
-											id="ext-{link.id}"
-											name="short_url_external"
-											value={link.short_url_external ?? ''}
-											placeholder="https://bit.ly/…"
-										/>
-										<span class="form-hint">Wklej ręcznie, jeśli skracasz w panelu Bitly.</span>
-									</div>
-									<button class="btn btn-primary" type="submit">Zapisz</button>
-								</form>
-							{/if}
-						</td>
-					</tr>
-				{:else}
-					<tr><td colspan="5" class="faint">Brak linków. Utwórz pierwszy powyżej.</td></tr>
+		{#if data.linkGroups.length > 1}
+			<nav class="group-jump" aria-label="Przejdź do serwisu">
+				{#each data.linkGroups as group (group.key)}
+					<a class="chip-filter" href="#{group.anchor}" style={toneStyle(group.tone)}>
+						<span class="tone-dot" aria-hidden="true"></span>{group.name}
+						<span class="faint">{group.links.length}</span>
+					</a>
 				{/each}
-			</tbody>
-		</table>
+			</nav>
+		{/if}
 	</div>
 </div>
+
+{#each data.linkGroups as group (group.key)}
+	<section class="table-wrap service-group" id={group.anchor} style={toneStyle(group.tone)}>
+		<div class="table-toolbar">
+			<h3>
+				<span class="tone-dot" aria-hidden="true"></span>{group.name}{#if group.host}<span class="group-host"> · {group.host}</span>{/if}
+				<span class="faint">({group.links.length})</span>
+			</h3>
+		</div>
+		<div class="table-scroll">
+			<table class="tbl">
+				<colgroup>
+					<col style="width: 24%" />
+					<col style="width: 28%" />
+					<col style="width: 18%" />
+					<col style="width: 9%" />
+					<col style="width: 21%" />
+				</colgroup>
+				<thead>
+					<tr>
+						<th>Nazwa / kampania</th>
+						<th>Adres z UTM</th>
+						<th>Krótki link</th>
+						<th class="num">Kliknięcia</th>
+						<th>Akcje</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each group.links as link (link.id)}
+						{@const shortUrl = link.short_link}
+						<tr>
+							<td>
+								<strong>{link.label}</strong><br />
+								<span class="mono faint" style="font-size: var(--text-sm)">
+									{link.utm_source} / {link.utm_medium} / {link.utm_campaign}{link.utm_content
+										? ' / ' + link.utm_content
+										: ''}
+								</span>
+								{#if link.notes}<br /><span class="faint" style="font-size: var(--text-sm)">{link.notes}</span>{/if}
+							</td>
+							<td class="mono" style="max-width: 320px; word-break: break-all; font-size: var(--text-sm)">
+								{link.final_url}
+							</td>
+							<td class="mono" style="font-size: var(--text-sm)">
+								{shortUrl}
+								{#if link.short_url_external}
+									<br /><span class="badge badge-muted">Bitly</span> {link.short_url_external}
+								{/if}
+							</td>
+							<td class="num">
+								<strong>{link.clicks_total + (link.bitly_clicks ?? 0)}</strong><br />
+								<span class="faint" style="font-size: var(--text-sm)">
+									własne {link.clicks_total}{link.bitly_id ? ` · Bitly ${link.bitly_clicks ?? 0}` : ''}
+								</span>
+								{#if link.last_click_at}
+									<br /><span class="faint" style="font-size: var(--text-sm)">{fmtDateTime(link.last_click_at)}</span>
+								{/if}
+							</td>
+							<td>
+								<div style="display: flex; gap: 6px; flex-wrap: wrap">
+									<button class="btn btn-ghost" type="button" onclick={() => copy(link.final_url, 'f' + link.id)}>
+										{copied === 'f' + link.id ? '✓' : '⧉'} Adres
+									</button>
+									<button class="btn btn-ghost" type="button" onclick={() => copy(link.copy_short, 's' + link.id)}>
+										{copied === 's' + link.id ? '✓' : '⧉'} Krótki
+									</button>
+									<button
+										class="btn btn-ghost"
+										type="button"
+										onclick={() => {
+											qrLink = { id: link.id, label: link.label, slug: link.slug };
+											qrTarget = 'krotki';
+										}}
+									>▦ QR</button>
+									<button class="btn btn-ghost" type="button" onclick={() => (editing = editing === link.id ? '' : link.id)}>
+										✎ Edytuj
+									</button>
+									{#if data.bitly.configured && !link.bitly_id && !link.archived}
+										<form method="POST" action="?/shorten" use:enhance>
+											<input type="hidden" name="id" value={link.id} />
+											<button class="btn btn-ghost" type="submit" disabled={bitlyLeft <= 0}>
+												Skróć w Bitly
+											</button>
+										</form>
+									{/if}
+									<form method="POST" action="?/archive" use:enhance>
+										<input type="hidden" name="id" value={link.id} />
+										<input type="hidden" name="archived" value={link.archived ? '0' : '1'} />
+										<button class="btn btn-ghost" type="submit">
+											{link.archived ? '↺ Przywróć' : '⌫ Archiwizuj'}
+										</button>
+									</form>
+								</div>
+
+								{#if editing === link.id}
+									<form
+										method="POST"
+										action="?/update"
+										use:enhance={() => async ({ update }) => {
+											editing = '';
+											await update({ reset: false });
+										}}
+										style="margin-top: var(--space-3)"
+									>
+										<input type="hidden" name="id" value={link.id} />
+										<div class="form-field">
+											<label class="form-label" for="label-{link.id}">Nazwa robocza</label>
+											<input class="form-input" id="label-{link.id}" name="label" value={link.label} />
+										</div>
+										<div class="form-field">
+											<label class="form-label" for="notes-{link.id}">Notatka</label>
+											<input class="form-input" id="notes-{link.id}" name="notes" value={link.notes ?? ''} />
+										</div>
+										<div class="form-field">
+											<label class="form-label" for="cat-{link.id}">Sekcja wysyłki</label>
+											<select class="form-select" id="cat-{link.id}" name="category_id">
+												<option value="">— brak —</option>
+												{#each data.categories as category (category.id)}
+													<option value={category.id} selected={category.id === link.category_id}>{category.name}</option>
+												{/each}
+											</select>
+										</div>
+										<div class="form-field">
+											<label class="form-label" for="ext-{link.id}">Krótki link zewnętrzny (Bitly)</label>
+											<input
+												class="form-input mono"
+												id="ext-{link.id}"
+												name="short_url_external"
+												value={link.short_url_external ?? ''}
+												placeholder="https://bit.ly/…"
+											/>
+											<span class="form-hint">Wklej ręcznie, jeśli skracasz w panelu Bitly.</span>
+										</div>
+										<button class="btn btn-primary" type="submit">Zapisz</button>
+									</form>
+								{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+{:else}
+	<div class="table-wrap">
+		<p class="faint empty-note">
+			{#if data.filters.search}
+				Nic nie pasuje do „{data.filters.search}”.
+			{:else if data.filters.showArchived}
+				Archiwum jest puste.
+			{:else}
+				Brak linków. Utwórz pierwszy powyżej.
+			{/if}
+		</p>
+	</div>
+{/each}
 
 {#if qrLink}
 	<div
@@ -488,3 +531,63 @@
 		</div>
 	</div>
 {/if}
+
+<style>
+	/* Nagłówek listy: wyszukiwarka, archiwum, Bitly i skróty do serwisów.
+	   Tabele serwisów idą pod nim, każda w osobnej ramce. */
+	.links-head {
+		margin-bottom: var(--space-4);
+	}
+
+	.links-head-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: var(--space-3) var(--space-5) var(--space-4);
+	}
+
+	.group-jump {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+
+	.group-jump a {
+		text-decoration: none;
+	}
+
+	/* Serwis rozpoznajesz po kolorze paska z lewej i kropce w nagłówku —
+	   ten sam kolor w generatorze i w raporcie. */
+	.service-group {
+		border-left: 3px solid var(--tone);
+		margin-bottom: var(--space-5);
+		scroll-margin-top: var(--space-4);
+	}
+
+	.service-group h3 {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.tone-dot {
+		display: inline-block;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--tone);
+		flex: none;
+		align-self: center;
+	}
+
+	.group-host {
+		font-weight: 400;
+		color: var(--color-text-muted);
+	}
+
+	.empty-note {
+		padding: var(--space-4) var(--space-5);
+		margin: 0;
+	}
+</style>

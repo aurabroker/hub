@@ -16,6 +16,11 @@
 	 * linku — czyli licznik kliknięć nie ma czego liczyć, a kampania działa.
 	 */
 	let clicksMissing = $derived(data.totals.entries > 0 && data.totals.clicks === 0);
+
+	/** Kolor serwisu z palety --data-1…6 — ten sam co w generatorze; „Inne adresy" szare. */
+	function toneStyle(tone: number | null): string {
+		return tone ? `--tone: var(--data-${tone})` : '--tone: var(--color-text-faint)';
+	}
 </script>
 
 <svelte:head><title>Raport UTM — Aura HUB</title></svelte:head>
@@ -80,54 +85,108 @@
 	</div>
 {/if}
 
-<div class="table-wrap">
-	<div class="table-toolbar"><h3>Kampanie ({data.performance.length})</h3></div>
-	<div class="table-scroll">
-		<table class="tbl">
-			<thead>
-				<tr>
-					<th>Kampania</th>
-					<th>Źródło / medium</th>
-					<th class="num">Linki</th>
-					<th class="num">Kliknięcia własne</th>
-					<th class="num">Kliknięcia Bitly</th>
-					<th class="num">Razem</th>
-					<th class="num">Wejścia<br /><span class="faint" style="font-weight: 400">{data.entriesRangeLabel}</span></th>
-					<th class="num">Leady</th>
-					<th class="num">Konwersja</th>
-					<th>Ostatnie kliknięcie</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each data.performance as row (`${row.utm_campaign}|${row.utm_source}|${row.utm_medium}`)}
+{#if data.groups.length > 1}
+	<nav class="group-jump" aria-label="Przejdź do serwisu">
+		{#each data.groups as group (group.key)}
+			<a class="chip-filter" href="#{group.anchor}" style={toneStyle(group.tone)}>
+				<span class="tone-dot" aria-hidden="true"></span>{group.name}
+				<span class="faint">{group.items.length}</span>
+			</a>
+		{/each}
+	</nav>
+{/if}
+
+{#each data.groups as group (group.key)}
+	<section class="table-wrap service-group" id={group.anchor} style={toneStyle(group.tone)}>
+		<div class="table-toolbar">
+			<h3>
+				<span class="tone-dot" aria-hidden="true"></span>{group.name}{#if group.host}<span class="group-host"> · {group.host}</span>{/if}
+				<span class="faint">({group.items.length})</span>
+			</h3>
+			<div class="group-totals">
+				<span>kliknięcia <strong>{group.totals.clicks}</strong></span>
+				<span>wejścia <strong>{group.totals.entries}</strong></span>
+				<span>leady <strong>{group.totals.leads}</strong></span>
+				<span>konwersja <strong>{conversion(group.totals.clicks, group.totals.leads)}</strong></span>
+			</div>
+		</div>
+		<div class="table-scroll">
+			<table class="tbl">
+				<colgroup>
+					<col style="width: 19%" />
+					<col style="width: 16%" />
+					<col style="width: 6%" />
+					<col style="width: 8%" />
+					<col style="width: 7%" />
+					<col style="width: 7%" />
+					<col style="width: 8%" />
+					<col style="width: 7%" />
+					<col style="width: 8%" />
+					<col style="width: 14%" />
+				</colgroup>
+				<thead>
 					<tr>
-						<td><strong>{row.utm_campaign ?? '—'}</strong></td>
-						<td class="mono" style="font-size: var(--text-sm)">{row.utm_source ?? '—'} / {row.utm_medium ?? '—'}</td>
-						<td class="num">{row.links}</td>
-						<td class="num">{row.clicks_own}</td>
-						<td class="num">{row.clicks_bitly}</td>
-						<td class="num"><strong>{row.clicks_total}</strong></td>
-						<td class="num" class:entries-only={row.entries > 0 && Number(row.clicks_total) === 0}>
-							{row.entries}
-						</td>
-						<td class="num">{row.leads}</td>
-						<td class="num">{conversion(Number(row.clicks_total), Number(row.leads))}</td>
-						<td>{row.last_click_at ? fmtDateTime(row.last_click_at) : '—'}</td>
+						<th>Kampania</th>
+						<th>Źródło / medium</th>
+						<th class="num">Linki</th>
+						<th class="num">Kliknięcia własne</th>
+						<th class="num">Kliknięcia Bitly</th>
+						<th class="num">Razem</th>
+						<th class="num">Wejścia<br /><span class="faint" style="font-weight: 400">{data.entriesRangeLabel}</span></th>
+						<th class="num">Leady</th>
+						<th class="num">Konwersja</th>
+						<th>Ostatnie kliknięcie</th>
 					</tr>
-				{:else}
-					<tr><td colspan="10" class="faint">Brak danych. Utwórz linki w generatorze.</td></tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each group.items as row (`${row.utm_campaign}|${row.utm_source}|${row.utm_medium}`)}
+						<tr>
+							<td>
+								<span class="cell-main">{row.utm_campaign ?? '—'}</span>
+								{#if row.only_in_traffic}
+									<span class="cell-sub" title="Tej kampanii nie ma w bibliotece linków — adres sklejono poza generatorem">
+										spoza generatora
+									</span>
+								{/if}
+							</td>
+							<td class="mono" style="font-size: var(--text-sm)">{row.utm_source ?? '—'} / {row.utm_medium ?? '—'}</td>
+							<td class="num">{row.links}</td>
+							<td class="num">{row.clicks_own}</td>
+							<td class="num">{row.clicks_bitly}</td>
+							<td class="num"><strong>{row.clicks_total}</strong></td>
+							<td class="num" class:entries-only={row.entries > 0 && row.clicks_total === 0}>
+								{row.entries}
+							</td>
+							<td class="num">{row.leads}</td>
+							<td class="num">{conversion(row.clicks_total, row.leads)}</td>
+							<td>{row.last_click_at ? fmtDateTime(row.last_click_at) : '—'}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+{:else}
+	<div class="table-wrap">
+		<div class="table-toolbar"><h3>Kampanie</h3></div>
+		<p class="faint empty-note">Brak danych. Utwórz linki w generatorze.</p>
 	</div>
-</div>
+{/each}
 
 <div class="table-wrap">
 	<div class="table-toolbar"><h3>Ostatnie leady z atrybucją</h3></div>
 	<div class="table-scroll">
 		<table class="tbl">
+			<colgroup>
+				<col style="width: 13%" />
+				<col style="width: 20%" />
+				<col style="width: 16%" />
+				<col style="width: 15%" />
+				<col style="width: 14%" />
+				<col style="width: 22%" />
+			</colgroup>
 			<thead>
-				<tr><th>Kiedy</th><th>Kontakt</th><th>Kampania</th><th>Źródło / medium</th><th>Landing</th></tr>
+				<tr><th>Kiedy</th><th>Kontakt</th><th>Serwis</th><th>Kampania</th><th>Źródło / medium</th><th>Landing</th></tr>
 			</thead>
 			<tbody>
 				{#each data.recent as row (row.id)}
@@ -141,14 +200,18 @@
 								</a>
 							{/if}
 						</td>
+						<td style={toneStyle(row.service_tone)}>
+							<span class="service-name"><span class="tone-dot" aria-hidden="true"></span>{row.service}</span>
+							{#if row.service_host}<span class="cell-sub mono">{row.service_host}</span>{/if}
+						</td>
 						<td>{row.utm_campaign ?? '—'}</td>
 						<td class="mono" style="font-size: var(--text-sm)">{row.utm_source ?? '—'} / {row.utm_medium ?? '—'}</td>
-						<td class="mono" style="font-size: var(--text-sm); max-width: 280px; word-break: break-all">
+						<td class="mono" style="font-size: var(--text-sm); word-break: break-all">
 							{row.landing_url ?? '—'}
 						</td>
 					</tr>
 				{:else}
-					<tr><td colspan="5" class="faint">Brak zapisanych źródeł leadów.</td></tr>
+					<tr><td colspan="6" class="faint">Brak zapisanych źródeł leadów.</td></tr>
 				{/each}
 			</tbody>
 		</table>
@@ -161,5 +224,71 @@
 	.entries-only {
 		color: var(--data-4);
 		font-weight: 600;
+	}
+
+	.group-jump {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-bottom: var(--space-4);
+	}
+
+	.group-jump a {
+		text-decoration: none;
+	}
+
+	/* Jedna ramka na serwis; kolor paska z lewej i kropki w nagłówku jest
+	   ten sam co w generatorze linków. */
+	.service-group {
+		border-left: 3px solid var(--tone);
+		margin-bottom: var(--space-5);
+		scroll-margin-top: var(--space-4);
+	}
+
+	.service-group h3 {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.tone-dot {
+		display: inline-block;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--tone);
+		flex: none;
+		align-self: center;
+	}
+
+	.group-host {
+		font-weight: 400;
+		color: var(--color-text-muted);
+	}
+
+	.group-totals {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4);
+		font-size: var(--text-sm);
+		color: var(--color-text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.group-totals strong {
+		color: var(--color-text);
+	}
+
+	.service-name {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-weight: 600;
+	}
+
+	.empty-note {
+		padding: var(--space-4) var(--space-5);
+		margin: 0;
 	}
 </style>
