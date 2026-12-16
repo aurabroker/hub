@@ -111,18 +111,18 @@
 			</div>
 		</div>
 		<div class="table-scroll">
-			<table class="tbl">
+			<table class="tbl group-table">
 				<colgroup>
-					<col style="width: 19%" />
 					<col style="width: 16%" />
+					<col style="width: 14.5%" />
 					<col style="width: 6%" />
-					<col style="width: 8%" />
+					<col style="width: 10%" />
+					<col style="width: 10%" />
 					<col style="width: 7%" />
+					<col style="width: 8.5%" />
 					<col style="width: 7%" />
-					<col style="width: 8%" />
-					<col style="width: 7%" />
-					<col style="width: 8%" />
-					<col style="width: 14%" />
+					<col style="width: 11%" />
+					<col style="width: 10%" />
 				</colgroup>
 				<thead>
 					<tr>
@@ -146,6 +146,13 @@
 								{#if row.only_in_traffic}
 									<span class="cell-sub" title="Tej kampanii nie ma w bibliotece linków — adres sklejono poza generatorem">
 										spoza generatora
+									</span>
+								{:else if row.linked_in}
+									<span
+										class="cell-sub"
+										title="Link z tymi parametrami jest w generatorze, ale nie dla tego serwisu — ruch albo lead przyszedł na tę domenę"
+									>
+										link w: {row.linked_in.join(', ')}
 									</span>
 								{/if}
 							</td>
@@ -242,7 +249,9 @@
 	.service-group {
 		border-left: 3px solid var(--tone);
 		margin-bottom: var(--space-5);
-		scroll-margin-top: var(--space-4);
+		/* Pasek górny jest przyklejony — bez jego wysokości skok z chipa
+		   chował nagłówek grupy (nazwę serwisu i domenę) pod paskiem. */
+		scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
 	}
 
 	.service-group h3 {
@@ -285,6 +294,39 @@
 		align-items: center;
 		gap: 6px;
 		font-weight: 600;
+	}
+
+	/* Tabele serwisów stoją jedna pod drugą, więc kolumny mają się zgadzać:
+	   table-layout: fixed, żeby <colgroup> rządził szerokością, a nie treść.
+	   Dziesięć kolumn liczbowych nie mieści się w ramce przy domyślnym odstępie,
+	   więc komórki są ciaśniejsze, a długie nagłówki łamią się na dwie linie.
+	   Poniżej min-width tabela przewija się w swojej ramce, strona — nie. */
+	.group-table {
+		table-layout: fixed;
+		/* Przy tej szerokości najdłuższe słowo nagłówka („KLIKNIĘCIA",
+		   „KONWERSJA") mieści się w swojej kolumnie; 940 px to też szerokość
+		   ramki przy ekranie 1280 px, więc tam tabela się nie przewija. */
+		min-width: 940px;
+	}
+
+	.group-table th,
+	.group-table td {
+		padding-left: var(--space-2);
+		padding-right: var(--space-2);
+	}
+
+	.group-table td {
+		overflow-wrap: anywhere;
+	}
+
+	/* Nagłówki łamią się na spacjach („Kliknięcia / własne"), nigdy w słowie. */
+	.group-table th {
+		white-space: normal;
+	}
+
+	.group-table th:first-child,
+	.group-table td:first-child {
+		padding-left: var(--space-4);
 	}
 
 	.empty-note {

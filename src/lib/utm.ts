@@ -298,10 +298,20 @@ export function groupLinksByDestination<
 	L extends { destination_id?: string | null; base_url?: string | null },
 	D extends GroupDestination
 >(links: readonly L[], destinations: readonly D[]): DestinationGroup<D, L>[] {
-	return groupByDestination(links, destinations, (link) => destinationForLink(link, destinations));
+	// Dopasowanie po hoście bierze pierwszy pasujący serwis, więc kolejność
+	// musi być ta sama co w raporcie (sort_order, potem nazwa), a nie ta,
+	// w jakiej przyszły z bazy.
+	const ordered = sortDestinations(destinations);
+	return groupByDestination(links, ordered, (link) => destinationForLink(link, ordered));
 }
 
-/** Serwis po samym hoście (bez „www."). Null, gdy host nie należy do żadnego serwisu. */
+/**
+ * Serwis po samym hoście (bez „www."). Null, gdy host nie należy do żadnego serwisu.
+ *
+ * Dwa serwisy na jednym hoście (np. drugi z base_url https://utratadochodu.pl/kalkulator)
+ * są nie do rozróżnienia po samym hoście — wygrywa pierwszy na liście. Wołający
+ * podaje serwisy w kolejności sortDestinations, żeby wynik był stały.
+ */
 export function destinationForHost<D extends ShortBaseDestination>(
 	host: string | null | undefined,
 	destinations: readonly D[]

@@ -72,6 +72,14 @@ describe('groupLinksByDestination', () => {
 		expect(groups[0].items.map((l) => l.id)).toEqual(['3', '1', '2']);
 	});
 
+	it('dwa serwisy na jednym hoście: link bez destination_id trafia do pierwszego wg sort_order, nie wg kolejności z bazy', () => {
+		const KALK = { id: 'd-kalk', code: 'kalk', name: 'Utrata – kalkulator', base_url: 'https://utratadochodu.pl/kalkulator', sort_order: 10 };
+		for (const destinations of [[UD, KALK], [KALK, UD]]) {
+			const groups = groupLinksByDestination([link('m', 'https://utratadochodu.pl/oferta')], destinations);
+			expect(groups.map((g) => g.key)).toEqual(['d-kalk']);
+		}
+	});
+
 	it('brak linków = brak grup', () => {
 		expect(groupLinksByDestination([], DESTINATIONS)).toEqual([]);
 	});

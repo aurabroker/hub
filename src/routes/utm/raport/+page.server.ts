@@ -3,7 +3,6 @@ import { AnalyticsConfigError, loadCampaignEntriesByHost, windows } from '$lib/s
 import { OTHER_GROUP_KEY, OTHER_GROUP_NAME, siteHost, type GroupDestination } from '$lib/utm';
 import {
 	buildServiceReport,
-	destinationForAttribution,
 	type ReportAttribution,
 	type ReportLink,
 	type ReportLinkStats
@@ -54,15 +53,24 @@ export const load: PageServerLoad = async () => {
 		// należy do niego, a nie do „Inne adresy".
 		fetchAllRows<UtmDestinationRow>(
 			(from, to) =>
-				db.from('utm_destinations').select('id, code, name, base_url, sort_order').order('id').range(from, to),
+				db
+					.from('utm_destinations')
+					.select('id, code, name, base_url, sort_order')
+					// Ta sama kolejność co w /utm: przy dwóch serwisach na jednym
+					// hoście wygrywa pierwszy (buildServiceReport i tak sortuje).
+					.order('sort_order')
+					.order('id')
+					.range(from, to),
 			'utm_destinations'
 		),
+		// Cała biblioteka, z archiwum: zarchiwizowane linki nie liczą się do
+		// kliknięć (pomija je buildServiceReport), ale lead z link_id albo wejście
+		// sprzed archiwizacji nadal należą do serwisu swojego linku.
 		fetchAllRows<ReportLink>(
 			(from, to) =>
 				db
 					.from('utm_links')
-					.select('id, destination_id, base_url, utm_source, utm_medium, utm_campaign, bitly_clicks')
-					.eq('archived', false)
+					.select('id, destination_id, base_url, utm_source, utm_medium, utm_campaign, bitly_clicks, archived')
 					.order('id')
 					.range(from, to),
 			'utm_links'
@@ -109,11 +117,10 @@ export const load: PageServerLoad = async () => {
 		entries: entries instanceof Error ? [] : entries
 	});
 
-	// Serwis przy każdym ostatnim leadzie — ta sama reguła co w tabelach kampanii.
-	const linksById = new Map(links.map((l) => [l.id, l]));
+	// Serwis przy każdym ostatnim leadzie — ten sam resolver co w tabelach kampanii.
 	const groupByKey = new Map(report.groups.map((g) => [g.key, g]));
 	const recentRows = ((recent ?? []) as RecentAttribution[]).map((row) => {
-		const destination = destinationForAttribution(row, destinations, linksById);
+		const destination = report.resolver.attribution(row);
 		const group = groupByKey.get(destination?.id ?? OTHER_GROUP_KEY);
 		return {
 			...row,

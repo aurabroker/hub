@@ -351,13 +351,13 @@
 			</h3>
 		</div>
 		<div class="table-scroll">
-			<table class="tbl">
+			<table class="tbl group-table">
 				<colgroup>
+					<col style="width: 22%" />
 					<col style="width: 24%" />
-					<col style="width: 28%" />
-					<col style="width: 18%" />
-					<col style="width: 9%" />
-					<col style="width: 21%" />
+					<col style="width: 17%" />
+					<col style="width: 13%" />
+					<col style="width: 24%" />
 				</colgroup>
 				<thead>
 					<tr>
@@ -561,7 +561,9 @@
 	.service-group {
 		border-left: 3px solid var(--tone);
 		margin-bottom: var(--space-5);
-		scroll-margin-top: var(--space-4);
+		/* Pasek górny jest przyklejony — bez jego wysokości skok z chipa
+		   chował nagłówek grupy (nazwę serwisu i domenę) pod paskiem. */
+		scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
 	}
 
 	.service-group h3 {
@@ -584,6 +586,19 @@
 	.group-host {
 		font-weight: 400;
 		color: var(--color-text-muted);
+	}
+
+	/* Tabele serwisów stoją jedna pod drugą, więc kolumny mają się zgadzać.
+	   Przy table-layout: auto przeglądarka i tak rozdzielała szerokość wg
+	   treści i <colgroup> był martwy. Poniżej min-width tabela przewija się
+	   w swojej ramce (.table-scroll), strona — nie. */
+	.group-table {
+		table-layout: fixed;
+		min-width: 860px;
+	}
+
+	.group-table td {
+		overflow-wrap: anywhere;
 	}
 
 	.empty-note {
