@@ -34,7 +34,10 @@ export const UTRATA_LINKS: readonly BrandLinkDef[] = [
 	{ slug: 'fb-dm', group: 'Facebook', label: 'Messenger', hint: 'Odpowiedzi w Messengerze', source: 'facebook', medium: 'social', campaign: 'dm' },
 	{ slug: 'tt-bio', group: 'TikTok', label: 'Link w bio', hint: 'Profil → Edytuj profil → Witryna', source: 'tiktok', medium: 'social', campaign: 'bio' },
 	{ slug: 'li-bio', group: 'LinkedIn', label: 'Link na profilu', hint: 'Profil → Informacje kontaktowe → Witryna', source: 'linkedin', medium: 'social', campaign: 'bio' },
+	{ slug: 'li-polecane', group: 'LinkedIn', label: 'Sekcja „Polecane”', hint: 'Profil → Dodaj sekcję → Polecane → Link', source: 'linkedin', medium: 'social', campaign: 'polecane' },
+	{ slug: 'li-firma', group: 'LinkedIn', label: 'Strona firmowa', hint: 'Strona firmy → Edytuj stronę → Witryna i przycisk', source: 'linkedin', medium: 'social', campaign: 'firma' },
 	{ slug: 'li-post', group: 'LinkedIn', label: 'Post', hint: 'Link w treści posta lub w pierwszym komentarzu', source: 'linkedin', medium: 'social', campaign: 'post' },
+	{ slug: 'li-artykul', group: 'LinkedIn', label: 'Artykuł lub newsletter', hint: 'Link w treści artykułu albo wydania newslettera', source: 'linkedin', medium: 'social', campaign: 'artykul' },
 	{ slug: 'li-dm', group: 'LinkedIn', label: 'Wiadomość prywatna', hint: 'Odpowiedzi w wiadomościach', source: 'linkedin', medium: 'social', campaign: 'dm' },
 	{ slug: 'ulotka', group: 'Druk', label: 'Ulotka / wizytówka — kod QR', hint: 'Pobierz kod QR przy linku', source: 'qr', medium: 'print', campaign: 'ulotka' }
 ];

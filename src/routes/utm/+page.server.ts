@@ -141,7 +141,8 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 			used: await bitlyUsageThisMonth(db),
 			limit: bitlyMonthlyLimit()
 		},
-		filters: { showArchived, search },
+		// ?nowy=1 otwiera zwinięty formularz „Nowy link" (np. z zakładki Utrata).
+		filters: { showArchived, search, newLink: url.searchParams.get('nowy') === '1' },
 		userId: locals.user?.id ?? null
 	};
 };

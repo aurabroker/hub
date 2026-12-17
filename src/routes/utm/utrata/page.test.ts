@@ -69,17 +69,23 @@ describe('strona UTM — Utrata', () => {
 	const html = renderPage({ links: [...full, row('reklama1', { label: 'Ads — grudzień' })] });
 	const plain = text(html);
 
-	it('adresy marki dla każdej pozycji zestawu i przyciski Kopiuj', () => {
+	it('jeden link = jeden wiersz: adres, dokładnie jeden Kopiuj i kopiowanie długiego adresu z UTM', () => {
+		const rows = html.split('<li class="ul-row').slice(1);
+		// 16 z zestawu + 1 z pozostałych.
+		expect(rows).toHaveLength(UTRATA_LINKS.length + 1);
 		for (const def of UTRATA_LINKS) {
-			expect(plain).toContain(`https://hub.utratadochodu.pl/l/${def.slug}`);
+			const r = rows.find((x) => x.includes(`id="url-id-${def.slug}"`));
+			expect(r, def.slug).toBeDefined();
+			// Pełny adres w tekście (schemat ukryty wizualnie) i w podpowiedzi.
+			expect(r).toMatch(new RegExp(`>https://</span>hub\\.utratadochodu\\.pl/l/${def.slug}<`));
+			expect(r).toContain(`title="https://hub.utratadochodu.pl/l/${def.slug}"`);
+			expect(r!.match(/>\s*Kopiuj\s*</g)).toHaveLength(1);
+			expect(r!.match(/aria-label="Kopiuj długi adres z UTM \(bez licznika kliknięć\)"/g)).toHaveLength(1);
 		}
-		// 13 z zestawu + 1 z pozostałych.
-		expect(plain.match(/⧉ Kopiuj(?! długi)/g)).toHaveLength(14);
-		expect(plain.match(/⧉ Kopiuj długi adres/g)).toHaveLength(14);
-		// Krótki link to ten „z UTM” — wstęp mówi, żeby wklejać właśnie jego.
 		expect(plain).toContain('Krótki link sam przekierowuje na stronę z parametrami UTM');
-		expect(plain).toContain('Długi adres z UTM (bez licznika kliknięć)');
 		expect(html).toContain('aria-live="polite"');
+		// Długiego adresu nie ma na stronie jako bloku — tylko pod przyciskiem UTM.
+		expect(html).not.toContain('Długi adres z UTM — skopiuj ręcznie');
 	});
 
 	it('grupy w kolejności, opis i wskazówka pozycji', () => {
@@ -90,30 +96,47 @@ describe('strona UTM — Utrata', () => {
 		expect([...order].sort((a, b) => a - b)).toEqual(order);
 		expect(plain).toContain('Strona → Informacje → Witryna');
 		expect(plain).toContain('Link w treści posta lub w komentarzu');
-		expect(plain).toContain('Kliknięcia: 7 dni 1 · łącznie 5');
+		// Liczba przy linku: 30 dni (tu wczytane, choć zerowe), reszta w podpowiedzi.
+		expect(plain).toContain('Kliknięcia 30 dni');
+		expect(html).toContain('title="Kliknięcia — 7 dni: 1, łącznie: 5"');
 	});
 
-	it('kod QR: pobieranie SVG przy każdym linku; przy druku obrazek i pobieranie przed kopiowaniem', () => {
+	it('LinkedIn: sześć miejsc, każde z gotowym linkiem', () => {
+		const li = html.slice(html.indexOf('id="grupa-linkedin"'), html.indexOf('id="grupa-druk"'));
+		for (const slug of ['li-bio', 'li-polecane', 'li-firma', 'li-post', 'li-artykul', 'li-dm']) {
+			expect(li).toContain(`id="url-id-${slug}"`);
+		}
+		expect(text(li)).toContain('Strona firmowa');
+		expect(text(li)).toContain('Sekcja „Polecane”');
+	});
+
+	it('kod QR: pobieranie SVG przy każdym linku; przy druku miniatura i pobieranie PNG/SVG w wierszu', () => {
 		expect(html).toContain('href="/utm/qr/id-fb-post?cel=krotki&amp;px=512&amp;pobierz=1"');
 		expect(html).toContain('href="/utm/qr/id-ulotka?cel=krotki&amp;px=512&amp;pobierz=1"');
-		expect(plain.match(/Pobierz kod QR \(PNG — obrazek\)/g)).toHaveLength(1);
-		expect(plain.match(/SVG \(do drukarni\)/g)).toHaveLength(1);
+		expect(plain.match(/Pobierz PNG/g)).toHaveLength(1);
+		expect(plain.match(/SVG do drukarni/g)).toHaveLength(1);
 
 		const druk = html.slice(html.indexOf('id="grupa-druk"'), html.indexOf('id="pozostale"'));
-		const qrImg = druk.indexOf('src="/utm/qr/id-ulotka?cel=krotki&amp;px=320"');
-		const download = druk.indexOf('Pobierz kod QR (PNG');
-		const copy = druk.indexOf('⧉ Kopiuj');
+		const qrImg = druk.indexOf('src="/utm/qr/id-ulotka?cel=krotki&amp;px=160"');
+		const download = druk.indexOf('Pobierz PNG');
+		const copy = druk.search(/>\s*Kopiuj\s*</);
 		expect(qrImg).toBeGreaterThan(-1);
 		expect(qrImg).toBeLessThan(download);
 		expect(download).toBeLessThan(copy);
-		// Kopiowanie w druku jest drugorzędne, w pozostałych grupach — główne.
-		expect(druk).toMatch(/class="btn ul-tap ul-copy[^"]*btn-ghost[^"]*"[^>]*>\s*⧉ Kopiuj/);
+		// Jeden styl Kopiuj we wszystkich grupach; w druku puste miejsce po QR
+		// trzyma kolumnę przycisków w jednej linii z innymi grupami.
+		expect(druk).toMatch(/class="btn btn-primary ul-copy[^"]*"[^>]*>\s*Kopiuj/);
+		expect(druk).toMatch(/class="ul-icon ul-slot[^"]*" aria-hidden="true"/);
+		const ig = html.slice(html.indexOf('id="grupa-instagram"'), html.indexOf('id="grupa-facebook"'));
+		expect(ig).toMatch(/class="btn btn-primary ul-copy[^"]*"[^>]*>\s*Kopiuj/);
+		expect(ig).not.toContain('ul-slot');
 	});
 
 	it('pozostałe linki z nazwą; bez przycisku tworzenia, gdy komplet', () => {
-		expect(plain).toContain('Pozostałe linki do utratadochodu.pl (1)');
+		expect(plain).toContain('Pozostałe linki do utratadochodu.pl 1');
 		expect(plain).toContain('Ads — grudzień');
-		expect(plain).toContain('https://hub.utratadochodu.pl/l/reklama1');
+		expect(plain).toContain('facebook / social / reklama1');
+		expect(html).toContain('title="https://hub.utratadochodu.pl/l/reklama1"');
 		expect(html).not.toContain('?/createMissing');
 	});
 
@@ -144,17 +167,40 @@ describe('strona UTM — Utrata', () => {
 		const p = text(partial);
 
 		expect(partial).toContain('action="?/createMissing"');
-		expect(p).toContain('Utwórz brakujące (10)');
-		expect(p.match(/nie utworzono/g)).toHaveLength(10);
+		const missing = UTRATA_LINKS.length - 3;
+		expect(p).toContain(`Utwórz brakujące (${missing})`);
+		expect(p).toContain(`Brakuje ${missing} z ${UTRATA_LINKS.length} linków zestawu`);
+		expect(p.match(/nie utworzono/g)).toHaveLength(missing);
 		expect(p).toContain('zarchiwizowany');
 		expect(p).toContain('końcówka zajęta');
 		expect(p).toContain('nie wklejaj tego adresu');
-		expect(p.match(/⧉ Kopiuj(?! długi)/g)).toHaveLength(1);
+		// Kopiowanie (krótkie i długie) tylko przy działającym linku.
+		expect(partial.match(/>\s*Kopiuj\s*</g)).toHaveLength(1);
+		expect(partial.match(/aria-label="Kopiuj długi adres z UTM/g)).toHaveLength(1);
 		// Adres brakującej pozycji widać jako zwykły tekst — co powstanie — ale nie
 		// w polu z zaznaczaniem całości: dziś ten adres nie działa.
-		expect(p).toContain('Powstanie jako: https://hub.utratadochodu.pl/l/ig-bio');
-		expect(p).toContain('Adres z zestawu: https://hub.utratadochodu.pl/l/li-bio');
-		expect(partial.match(/class="ul-url mono(?: svelte-[a-z0-9]+)?"/g)).toHaveLength(1);
+		expect(p).toContain('Powstanie jako hub.utratadochodu.pl/l/ig-bio');
+		expect(p).toContain('hub.utratadochodu.pl/l/li-bio ma link innego serwisu');
+		expect(partial.match(/class="ul-link mono(?: svelte-[a-z0-9]+)?"/g)).toHaveLength(1);
+		expect(partial.match(/<li class="ul-row is-off/g)).toHaveLength(UTRATA_LINKS.length - 1);
+	});
+
+	it('nowe pozycje LinkedIn po wdrożeniu: nazwane u góry i przycisk tworzenia w nagłówku grupy', () => {
+		const present = UTRATA_LINKS.filter((d) => !['li-polecane', 'li-firma', 'li-artykul'].includes(d.slug));
+		const now = renderPage({ links: present.map((d) => row(d.slug)) });
+		const t = text(now);
+		expect(t).toContain(
+			`Brakuje 3 z ${UTRATA_LINKS.length} linków zestawu: LinkedIn — Sekcja „Polecane”, Strona firmowa, Artykuł lub newsletter.`
+		);
+		// Dwa formularze: komunikat u góry i nagłówek grupy LinkedIn (skok z chipa ląduje tam).
+		expect(now.match(/action="\?\/createMissing"/g)).toHaveLength(2);
+		const li = now.slice(now.indexOf('id="grupa-linkedin"'), now.indexOf('id="grupa-druk"'));
+		expect(li).toContain('action="?/createMissing"');
+		expect(text(li)).toContain('Utwórz brakujące (3)');
+		// Inne grupy, w których niczego nie brakuje, przycisku nie mają.
+		const ig = now.slice(now.indexOf('id="grupa-instagram"'), now.indexOf('id="grupa-facebook"'));
+		expect(ig).not.toContain('createMissing');
+		expect(text(li)).toContain('Powstanie jako hub.utratadochodu.pl/l/li-polecane');
 	});
 
 	it('pasek w kolorze serwisu tylko przy domenie i tytule; grupy zestawu bez kolorowych kropek', () => {
@@ -197,18 +243,25 @@ describe('strona UTM — Utrata', () => {
 		expect(failed).not.toContain('Brak kliknięć w ostatnich 30 dniach');
 	});
 
-	it('przy linku: 7 dni, 30 dni (gdy wczytane) i łącznie', () => {
-		const withMonth = text(
-			renderPage({ links: [row('ig-bio', { clicks_7d: 2, clicks_30d: 5, clicks_total: 1234 })] })
-		);
-		expect(withMonth).toContain('Kliknięcia: 7 dni 2 · 30 dni 5 · łącznie 1234');
-		const without = text(renderPage({ links: [row('ig-bio', { clicks_7d: 2, clicks_total: 9 })] }));
-		expect(without).toContain('Kliknięcia: 7 dni 2 · łącznie 9');
+	it('przy linku: liczba z 30 dni (gdy wczytane), 7 dni i łącznie w podpowiedzi', () => {
+		const withMonth = renderPage({ links: [row('ig-bio', { clicks_7d: 2, clicks_30d: 5, clicks_total: 1234 })] });
+		expect(withMonth).toMatch(/title="Kliknięcia — 7 dni: 2, 30 dni: 5, łącznie: 1[\s\u00a0]?234"[^>]*>\s*5\s*</);
+		expect(text(withMonth)).toContain('Kliknięcia 30 dni');
+		// Bez kliknięć z 30 dni (błąd odczytu) kolumna pokazuje 7 dni i tak się nazywa.
+		const without = renderPage({ links: [row('ig-bio', { clicks_7d: 2, clicks_total: 9 })], mix: null });
+		expect(text(without)).toContain('Kliknięcia 7 dni');
+		expect(without).toMatch(/title="Kliknięcia — 7 dni: 2, łącznie: 9"[^>]*>\s*2\s*</);
+	});
+
+	it('szerokość strony ograniczona, wiersze na wspólnej siatce (bez rozciągania)', () => {
+		expect(html).toContain('class="ul-page');
+		expect(html).not.toContain('class="ul-url');
+		expect(html).not.toContain('<details');
 	});
 
 	it('bez short_base: ostrzeżenie, adresy HUB', () => {
 		const noBrand = text(renderPage({ shortBase: null }));
 		expect(noBrand).toContain('nie ma domeny krótkich linków');
-		expect(noBrand).toContain('https://hub.auraexpert.pl/l/ig-bio');
+		expect(noBrand).toContain('Powstanie jako hub.auraexpert.pl/l/ig-bio');
 	});
 });

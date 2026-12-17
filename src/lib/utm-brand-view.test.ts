@@ -32,7 +32,7 @@ describe('buildBrandSetView', () => {
 
 	it('pusta baza → wszystkie brakujące', () => {
 		const view = buildBrandSetView({ defs: UTRATA_LINKS, links: [], setSlugRows: [] });
-		expect(view.missingCount).toBe(13);
+		expect(view.missingCount).toBe(UTRATA_LINKS.length);
 		expect(view.blockedCount).toBe(0);
 		expect(view.groups.flatMap((g) => g.items).every((i) => i.status === 'missing' && !i.link)).toBe(true);
 	});
@@ -47,7 +47,7 @@ describe('buildBrandSetView', () => {
 		const item = view.groups[1].items[1];
 		expect(item.status).toBe('ok');
 		expect(item.link).toBe(fbPost);
-		expect(view.missingCount).toBe(12);
+		expect(view.missingCount).toBe(UTRATA_LINKS.length - 1);
 		expect(view.otherLinks).toEqual([]);
 	});
 
@@ -60,7 +60,7 @@ describe('buildBrandSetView', () => {
 		const item = view.groups[1].items.find((i) => i.def.slug === 'fb-dm');
 		expect(item?.status).toBe('archived');
 		expect(item?.link).toBeNull();
-		expect(view.missingCount).toBe(12);
+		expect(view.missingCount).toBe(UTRATA_LINKS.length - 1);
 		expect(view.blockedCount).toBe(1);
 	});
 
@@ -71,7 +71,7 @@ describe('buildBrandSetView', () => {
 			setSlugRows: [{ slug: 'ulotka', archived: false }]
 		});
 		expect(view.groups[4].items[0].status).toBe('taken');
-		expect(view.missingCount).toBe(12);
+		expect(view.missingCount).toBe(UTRATA_LINKS.length - 1);
 	});
 
 	it('pozostałe linki: spoza zestawu, od najnowszego', () => {
@@ -92,6 +92,23 @@ describe('zestaw UTRATA_LINKS', () => {
 		const slugs = UTRATA_LINKS.map((d) => d.slug);
 		expect(new Set(slugs).size).toBe(slugs.length);
 		for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9][a-z0-9-]{1,39}$/);
+	});
+
+	it('każda pozycja ma własny komplet utm_* (inaczej baza odrzuci drugą jako duplikat)', () => {
+		const params = UTRATA_LINKS.map((d) => `${d.source}/${d.medium}/${d.campaign}`);
+		expect(new Set(params).size).toBe(params.length);
+	});
+
+	it('LinkedIn: profil, Polecane, strona firmowa, post, artykuł i wiadomość', () => {
+		expect(UTRATA_LINKS.filter((d) => d.group === 'LinkedIn').map((d) => d.slug)).toEqual([
+			'li-bio',
+			'li-polecane',
+			'li-firma',
+			'li-post',
+			'li-artykul',
+			'li-dm'
+		]);
+		expect(UTRATA_LINKS.filter((d) => d.group === 'LinkedIn').every((d) => d.source === 'linkedin' && d.medium === 'social')).toBe(true);
 	});
 
 	it('nazwa robocza jak w bazie', () => {
