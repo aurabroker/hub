@@ -126,7 +126,40 @@ export const CHANNELS = [
 
 export type Channel = (typeof CHANNELS)[number];
 
+/**
+ * Nasze własne domeny przekierowujące (krótkie linki marki i prefiksy kanałów).
+ *
+ * Przeglądarki w aplikacjach (LinkedIn, Facebook, Instagram) podają jako
+ * referrer adres krótkiego linku, przez który przeszło kliknięcie — w danych
+ * `hub.utratadochodu.pl` wychodził więc na trzecie „źródło” ruchu Utraty, choć
+ * to nasz przekierownik, a nie strona, z której ktoś przyszedł. Takie wejście
+ * niesie `utm_*` (dokłada je przekierownik), więc o kanale decyduje UTM;
+ * bez UTM traktujemy je jak wejście bezpośrednie.
+ *
+ * Collector zapisuje referrer bez zmian (Analytics Engine tylko dopisuje,
+ * a historia i tak ma te hosty) — sprowadzamy je wyłącznie w panelu:
+ * `trafficChannel` i lista adresów odsyłających (`topReferrers`).
+ *
+ * Nową domenę krótkich linków marki (`short_base` serwisu w słownikach UTM)
+ * dopisz tutaj. `hub.auraexpert.pl` to i przekierownik (`/l/{slug}` serwisów
+ * bez własnej domeny krótkich linków), i sam panel HUB: przejście z panelu na
+ * stronę klienta to ruch wewnętrzny, więc tym bardziej nie jest poleceniem.
+ * Dlatego wiersz z tym hostem nie nazywa się samymi „krótkimi linkami”.
+ */
+export const OWN_REDIRECT_HOSTS = ['hub.utratadochodu.pl', 'hub.auraexpert.pl'] as const;
+
+/** Host panelu HUB — wśród `OWN_REDIRECT_HOSTS`, ale niesie też kliknięcia z panelu. */
+const HUB_PANEL_HOST = 'hub.auraexpert.pl';
+
+/** Czy host referrera to nasz własny przekierownik (porównanie bez `www.` i wielkości liter). */
+export function isOwnRedirectHost(referrer: string | null | undefined): boolean {
+	const host = (referrer ?? '').trim().toLowerCase().replace(/^www\./, '');
+	return (OWN_REDIRECT_HOSTS as readonly string[]).includes(host);
+}
+
 export function trafficChannel(referrer: string, utmSource: string): Channel {
+	// Nasz przekierownik to nie źródło — kanał wynika z UTM albo jest bezpośredni.
+	if (isOwnRedirectHost(referrer)) referrer = '';
 	const both = `${referrer} ${utmSource}`.toLowerCase();
 	if (/chatgpt|openai|perplexity|claude\.ai|gemini|copilot|phind/.test(both)) return 'Asystenci AI';
 	if (/google|bing|duckduckgo|yahoo|yandex|ecosia|brave|seznam/.test(both)) return 'Wyszukiwarki';
@@ -135,6 +168,48 @@ export function trafficChannel(referrer: string, utmSource: string): Channel {
 	if (utmSource) return 'Kampanie';
 	if (!referrer) return 'Wejścia bezpośrednie';
 	return 'Polecenia';
+}
+
+/** Etykieta wiersza z pustym referrerem w liście adresów odsyłających. */
+export const DIRECT_REFERRER_LABEL = 'wejścia bezpośrednie';
+
+/**
+ * Lista adresów odsyłających z wierszy `host → odsłony` (pusty host = wejście
+ * bezpośrednie): nasze przekierowniki (`OWN_REDIRECT_HOSTS`) składamy w jeden
+ * nazwany wiersz „nasze krótkie linki (…)” — albo „nasze adresy: krótkie linki
+ * i panel HUB (…)”, gdy jest wśród nich host panelu — sortujemy i ucinamy do `limit`.
+ *
+ * Składamy, a nie wyrzucamy: te odsłony naprawdę przyszły przez nasze linki
+ * (ich źródło widać w „Ruchu z kampanii”), a po wyrzuceniu suma tabeli
+ * przestałaby się zgadzać z ruchem. Nazwa wiersza mówi wprost, że to my, a nie
+ * obca strona. Udział liczymy od sumy pokazanych wierszy — jak w pozostałych
+ * tabelach rankingowych.
+ */
+export function topReferrers(rows: { host: string; value: number }[], limit: number): TopRow[] {
+	const merged = new Map<string, number>();
+	const own = new Set<string>();
+	let ownTotal = 0;
+	for (const { host, value } of rows) {
+		const h = host.trim();
+		if (isOwnRedirectHost(h)) {
+			own.add(h.toLowerCase().replace(/^www\./, ''));
+			ownTotal += value;
+			continue;
+		}
+		const label = h || DIRECT_REFERRER_LABEL;
+		merged.set(label, (merged.get(label) ?? 0) + value);
+	}
+	if (own.size) {
+		const hosts = OWN_REDIRECT_HOSTS.filter((h) => own.has(h)).join(', ');
+		const label = own.has(HUB_PANEL_HOST) ? 'nasze adresy: krótkie linki i panel HUB' : 'nasze krótkie linki';
+		merged.set(`${label} (${hosts})`, ownTotal);
+	}
+	const top = [...merged]
+		.map(([label, value]) => ({ label, value }))
+		.sort((a, b) => b.value - a.value || a.label.localeCompare(b.label))
+		.slice(0, limit);
+	const total = top.reduce((sum, r) => sum + r.value, 0);
+	return top.map((r) => ({ ...r, share: total ? r.value / total : 0 }));
 }
 
 /** Dni tygodnia w kolejności, w jakiej zwraca je `formatDateTime(..., '%w')`: 0 = niedziela. */

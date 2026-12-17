@@ -39,7 +39,11 @@
 	let revealed = $state('');
 	let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
 
-	async function copy(value: string, key: string, elementId: string) {
+	/**
+	 * `onReveal` odsłania adres na stronie, zanim go zaznaczymy — dla linków,
+	 * których adres nie stoi w wierszu (długi adres z UTM, linki artykułów).
+	 */
+	async function copy(value: string, key: string, elementId: string, onReveal?: () => void) {
 		let ok = false;
 		try {
 			if (navigator.clipboard?.writeText) {
@@ -52,7 +56,10 @@
 		if (!ok) ok = legacyCopy(value);
 		if (!ok) {
 			// Długi adres nie stoi na stronie — odsłaniamy go pod wierszem i zaznaczamy.
-			if (elementId.startsWith('full-')) {
+			if (onReveal) {
+				onReveal();
+				await tick();
+			} else if (elementId.startsWith('full-')) {
 				revealed = elementId.slice('full-'.length);
 				await tick();
 			}
@@ -129,6 +136,66 @@
 		return [source, BRAND_PREFIX_MEDIUM, BRAND_PREFIX_CAMPAIGN, storedUtmContent(content)]
 			.filter(Boolean)
 			.join(' / ');
+	}
+
+	// --- Artykuły z bloga: lista z mapy strony ------------------------------
+	// Każdy artykuł dostaje cztery linki z prefiksem kanału — te same, które
+	// pole „Artykuł spoza listy” robi z wklejonego adresu (brandPrefixLinks).
+	// `data.blog` to obietnica dosyłana strumieniem (load na nią nie czeka),
+	// więc listę liczymy z wartości w bloku {#await}, nie w $derived.
+	type BlogResult = Awaited<PageServerData['blog']>;
+	type BlogRow = BlogResult['articles'][number] & {
+		idx: number;
+		links: Extract<ReturnType<typeof brandPrefixLinks>, { ok: true }>['links'];
+		search: string;
+	};
+
+	/** Artykuły z gotowymi linkami. Wynik pamiętany per odpowiedź — przelicza się raz, nie przy każdej literze szukania. */
+	const blogRowsCache = new WeakMap<object, BlogRow[]>();
+	function blogRows(result: BlogResult): BlogRow[] {
+		let rows = blogRowsCache.get(result);
+		if (!rows) {
+			rows = result.articles.flatMap((a, idx) => {
+				const links = brandPrefixLinks(a.url);
+				return links.ok ? [{ ...a, idx, links: links.links, search: fold(`${a.title} ${a.path}`) }] : [];
+			});
+			blogRowsCache.set(result, rows);
+		}
+		return rows;
+	}
+
+	let blogQuery = $state('');
+	function filterBlog(rows: BlogRow[], query: string): BlogRow[] {
+		const words = fold(query).split(/\s+/).filter(Boolean);
+		return words.length ? rows.filter((a) => words.every((w) => a.search.includes(w))) : rows;
+	}
+	/** Artykuł, pod którym odsłoniliśmy link, gdy schowek zawiódł. */
+	let revealedBlog = $state<{ idx: number; url: string } | null>(null);
+
+	/** Szukanie bez wielkości liter i polskich znaków: „zus” znajdzie „ZUS”, „ciaza” — „Ciąża”. */
+	function fold(value: string): string {
+		return value
+			.toLocaleLowerCase('pl')
+			.normalize('NFD')
+			.replace(/\p{M}/gu, '')
+			.replace(/ł/g, 'l');
+	}
+
+	const dateFormat = new Intl.DateTimeFormat('pl-PL', {
+		timeZone: 'Europe/Warsaw',
+		day: '2-digit',
+		month: '2-digit',
+		year: 'numeric'
+	});
+
+	/**
+	 * Data z mapy strony jako DD.MM.RRRR (czas warszawski). To `lastmod`, czyli
+	 * ostatnia zmiana artykułu, a nie publikacja — stąd „zm.” przed datą.
+	 */
+	function articleDate(iso: string | null): string {
+		if (!iso) return '';
+		const ts = Date.parse(iso);
+		return Number.isFinite(ts) ? dateFormat.format(ts) : '';
 	}
 
 	// --- Kod QR jako PNG (do Canvy, Worda) -----------------------------------
@@ -247,76 +314,6 @@
 		</form>
 	{/if}
 
-	<!-- Artykuł z bloga: jeden adres → cztery linki z prefiksem kanału. Nie
-	     trafiają do utm_clicks (worker nie woła HUB), więc zamiast kliknięć
-	     wejścia z nich widać w analityce. -->
-	<section class="ul-group ul-article" aria-labelledby="ul-article-title">
-		<div class="ul-group-head">
-			<h2 class="ul-group-title" id="ul-article-title">Artykuł z bloga</h2>
-			<span class="ul-col-label" title="Wejścia z tych linków widać w Analityce (Ruch z kampanii) i w kolumnie Wejścia raportu UTM — razem dla kampanii, bez podziału na artykuły">
-				Liczy analityka
-			</span>
-		</div>
-		<div class="ul-article-form" class:has-list={article?.ok}>
-			<label class="form-label" for="ul-article-url">Wklej adres artykułu z utratadochodu.pl</label>
-			<input
-				class="form-input mono"
-				id="ul-article-url"
-				type="url"
-				inputmode="url"
-				autocomplete="off"
-				autocapitalize="off"
-				spellcheck="false"
-				placeholder="https://utratadochodu.pl/blog/…"
-				aria-invalid={articleError ? 'true' : undefined}
-				aria-describedby="ul-article-msg"
-				bind:value={articleInput}
-			/>
-			<p class="form-hint" class:form-hint-error={articleError} id="ul-article-msg" aria-live="polite">
-				{#if articleError}
-					{articleError}
-				{:else}
-					Bez zakładania linku: każdy kanał dostaje adres z prefiksem, a UTM dokłada
-					hub.utratadochodu.pl — <span class="mono">utm_campaign={BRAND_PREFIX_CAMPAIGN}</span>,
-					<span class="mono">utm_content</span> = końcówka adresu artykułu.
-				{/if}
-			</p>
-		</div>
-		{#if article?.ok}
-			<ul class="ul-list">
-				{#each article.links as link (link.prefix)}
-					{@const url = splitUrl(link.url)}
-					{@const hint = articleHint(link.source, article.content)}
-					<li class="ul-row">
-						<div class="ul-where">
-							<div class="ul-where-text">
-								<strong class="ul-label">{link.label}</strong>
-								<span class="ul-hint mono" title={hint}>{hint}</span>
-							</div>
-						</div>
-						<span class="ul-link mono" id="art-{link.prefix}" title={link.url}
-							><span class="ul-scheme">{url.scheme}</span>{url.rest}</span
-						>
-						<div class="ul-actions">
-							<button
-								class="btn btn-primary ul-copy"
-								type="button"
-								title="Kopiuj link {link.url}"
-								onclick={() => copy(link.url, 'a' + link.prefix, 'art-' + link.prefix)}
-							>
-								{copyLabel('a' + link.prefix, 'Kopiuj')}
-							</button>
-							<!-- Miejsca po UTM i QR trzymają kolumnę Kopiuj w jednej linii z grupami niżej. -->
-							<span class="ul-icon ul-slot" aria-hidden="true"></span>
-							<span class="ul-icon ul-slot" aria-hidden="true"></span>
-						</div>
-						<span class="ul-num" aria-hidden="true"></span>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	</section>
-
 	{#if data.destination}
 		<section class="ul-mix" aria-labelledby="ul-mix-title" style="--svc: {data.color}">
 			<div class="ul-mix-head">
@@ -363,6 +360,13 @@
 	{/if}
 
 	<nav class="ul-jump" aria-label="Przejdź do grupy">
+		<!-- Artykuły pierwsze: na telefonie rząd chipów się przewija, a dalsze
+		     chipy są poza ekranem — lista artykułów jest najdalej na stronie. -->
+		<a class="chip-filter" href="#artykuly">
+			Artykuły z bloga{#await data.blog then blog}{#if !blog.error}{' '}<span class="faint"
+						>{blogRows(blog).length}</span
+					>{/if}{/await}
+		</a>
 		{#each data.groups as group (group.name)}
 			<a class="chip-filter" href="#{groupId(group.name)}">
 				{group.name} <span class="faint">{group.items.length}</span>
@@ -508,6 +512,211 @@
 			</ul>
 		</section>
 	{/each}
+
+	<!-- Artykuły z bloga: lista z mapy strony utratadochodu.pl, ostatnio
+	     zmienione na górze. Jeden artykuł = jeden wiersz: tytuł (otwiera
+	     artykuł), data zmiany i opis, cztery przyciski kopiujące link
+	     z prefiksem kanału. Sekcja stoi zawsze (skok z chipa), a jej treść
+	     dochodzi strumieniem, gdy blog odpowie. -->
+	<section class="ul-group ul-blog" id="artykuly" aria-labelledby="ul-blog-title">
+		<div class="ul-group-head">
+			<h2 class="ul-group-title" id="ul-blog-title">
+				Artykuły z bloga{#await data.blog then blog}{#if !blog.error}{' '}<span class="ul-count"
+							>{blogRows(blog).length}</span
+						>{/if}{/await}
+			</h2>
+			<span
+				class="ul-col-label"
+				title="Wejścia z tych linków widać w Analityce (Ruch z kampanii) i w kolumnie Wejścia raportu UTM — razem dla kampanii, bez podziału na artykuły"
+			>
+				Liczy analityka
+			</span>
+		</div>
+		{#await data.blog}
+			<p class="ul-other-intro" aria-live="polite">Wczytuję listę artykułów z utratadochodu.pl…</p>
+		{:then blog}
+			{@const rows = blogRows(blog)}
+			{@const shown = filterBlog(rows, blogQuery)}
+			{#if blog.error}
+				<p class="ul-other-intro">
+					{blog.error} Wklej adres w polu <a href="#ul-article">Artykuł spoza listy</a> poniżej.
+				</p>
+			{:else if rows.length === 0}
+				<p class="ul-other-intro">
+					W mapie strony utratadochodu.pl nie ma żadnych artykułów — wklej adres w polu
+					<a href="#ul-article">Artykuł spoza listy</a> poniżej.
+				</p>
+			{:else}
+				<div class="ul-blog-tools">
+					<input
+						class="form-input ul-blog-search"
+						type="search"
+						placeholder="Szukaj artykułu"
+						aria-label="Szukaj artykułu"
+						aria-controls="ul-blog-list"
+						autocomplete="off"
+						bind:value={blogQuery}
+					/>
+					<span class="ul-blog-note" aria-live="polite">
+						{#if blogQuery.trim()}
+							{shown.length} z {rows.length}
+						{:else}
+							Ostatnio zmienione na górze. Przycisk kanału kopiuje link
+							<span class="mono">hub.utratadochodu.pl/li/blog/…</span>
+						{/if}
+					</span>
+				</div>
+				{#if shown.length === 0}
+					<p class="ul-other-intro">Żaden tytuł nie pasuje do „{blogQuery.trim()}”.</p>
+				{/if}
+				<ul class="ul-list" id="ul-blog-list">
+					{#each shown as a (a.path)}
+						{@const date = articleDate(a.lastmod)}
+						<li class="ul-row ul-blog-row">
+							<div class="ul-where">
+								<div class="ul-where-text">
+									<!-- noreferrer: klik z panelu nie zostawia w analityce strony
+									     referrera hub.auraexpert.pl (to nie jest wejście klienta). -->
+									<a
+										class="ul-label ul-blog-title"
+										href={a.url}
+										target="_blank"
+										rel="noopener noreferrer"
+										title={a.title}>{a.title}</a
+									>
+									{#if date || a.description}
+										<span class="ul-hint ul-blog-meta" title={a.description || undefined}
+											>{#if date}<time
+													datetime={a.lastmod}
+													title="Ostatnia zmiana artykułu (z mapy strony), nie data publikacji"
+													>zm. {date}</time
+												>{/if}{#if a.description}<span class="ul-blog-desc"
+													>{date ? ' · ' : ''}{a.description}</span
+												>{/if}</span
+										>
+									{/if}
+								</div>
+							</div>
+							<div class="ul-blog-actions" role="group" aria-label="Kopiuj link do artykułu: {a.title}">
+								{#each a.links as link (link.prefix)}
+									{@const key = `b${link.prefix}${a.idx}`}
+									{@const done = feedback?.key === key && feedback.ok}
+									<button
+										class="btn btn-ghost ul-chan"
+										class:is-done={done}
+										type="button"
+										title="Kopiuj link {link.url}"
+										onclick={() =>
+											copy(link.url, key, `blog-url-${a.idx}`, () => (revealedBlog = { idx: a.idx, url: link.url }))}
+									>
+										<!-- Ikona mówi „kopiuj” także na telefonie, gdzie podpowiedzi nie ma;
+										     po skopiowaniu zmienia się w ptaszek, a nazwa kanału zostaje. -->
+										<svg class="ul-chan-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+											{#if done}
+												<path d="M3 8.5l3.2 3.2L13 4.8" />
+											{:else}
+												<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+												<path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5" />
+											{/if}
+										</svg>
+										<span class="ul-chan-label">{copyLabel(key, link.label, link.label)}</span>
+									</button>
+								{/each}
+							</div>
+							{#if revealedBlog?.idx === a.idx}
+								<div class="ul-reveal">
+									<span class="ul-reveal-label">Schowek niedostępny. Link jest zaznaczony — skopiuj go ręcznie:</span>
+									<span class="mono" id="blog-url-{a.idx}">{revealedBlog.url}</span>
+									<button
+										class="btn btn-ghost ul-reveal-close"
+										type="button"
+										aria-label="Zamknij"
+										title="Zamknij"
+										onclick={() => (revealedBlog = null)}>×</button
+									>
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		{/await}
+	</section>
+
+	<!-- Artykuł spoza listy: jeden adres → cztery linki z prefiksem kanału.
+	     Stoi pod listą „Artykuły z bloga”, jako jej uzupełnienie: na artykuł,
+	     którego na liście jeszcze nie ma (cache godzinny), i na inne strony
+	     serwisu. Linki nie trafiają do utm_clicks (worker nie woła HUB), więc
+	     zamiast kliknięć wejścia z nich widać w analityce. -->
+	<section class="ul-group ul-article" id="ul-article" aria-labelledby="ul-article-title">
+		<div class="ul-group-head">
+			<h2 class="ul-group-title" id="ul-article-title">Artykuł spoza listy</h2>
+			<span class="ul-col-label" title="Wejścia z tych linków widać w Analityce (Ruch z kampanii) i w kolumnie Wejścia raportu UTM — razem dla kampanii, bez podziału na artykuły">
+				Liczy analityka
+			</span>
+		</div>
+		<div class="ul-article-form" class:has-list={article?.ok}>
+			<label class="form-label" for="ul-article-url"
+				>Nie ma go na liście? Wklej adres artykułu lub strony z utratadochodu.pl</label
+			>
+			<input
+				class="form-input mono"
+				id="ul-article-url"
+				type="url"
+				inputmode="url"
+				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
+				placeholder="https://utratadochodu.pl/blog/…"
+				aria-invalid={articleError ? 'true' : undefined}
+				aria-describedby="ul-article-msg"
+				bind:value={articleInput}
+			/>
+			<p class="form-hint" class:form-hint-error={articleError} id="ul-article-msg" aria-live="polite">
+				{#if articleError}
+					{articleError}
+				{:else}
+					Bez zakładania linku: każdy kanał dostaje adres z prefiksem, a UTM dokłada
+					hub.utratadochodu.pl — <span class="mono">utm_campaign={BRAND_PREFIX_CAMPAIGN}</span>,
+					<span class="mono">utm_content</span> = końcówka adresu. Nowy artykuł trafia na listę
+					wyżej najpóźniej po godzinie.
+				{/if}
+			</p>
+		</div>
+		{#if article?.ok}
+			<ul class="ul-list">
+				{#each article.links as link (link.prefix)}
+					{@const url = splitUrl(link.url)}
+					{@const hint = articleHint(link.source, article.content)}
+					<li class="ul-row">
+						<div class="ul-where">
+							<div class="ul-where-text">
+								<strong class="ul-label">{link.label}</strong>
+								<span class="ul-hint mono" title={hint}>{hint}</span>
+							</div>
+						</div>
+						<span class="ul-link mono" id="art-{link.prefix}" title={link.url}
+							><span class="ul-scheme">{url.scheme}</span>{url.rest}</span
+						>
+						<div class="ul-actions">
+							<button
+								class="btn btn-primary ul-copy"
+								type="button"
+								title="Kopiuj link {link.url}"
+								onclick={() => copy(link.url, 'a' + link.prefix, 'art-' + link.prefix)}
+							>
+								{copyLabel('a' + link.prefix, 'Kopiuj')}
+							</button>
+							<!-- Miejsca po UTM i QR trzymają kolumnę Kopiuj w jednej linii z grupami niżej. -->
+							<span class="ul-icon ul-slot" aria-hidden="true"></span>
+							<span class="ul-icon ul-slot" aria-hidden="true"></span>
+						</div>
+						<span class="ul-num" aria-hidden="true"></span>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
 
 	<section class="ul-group" id="pozostale">
 		{@render groupHead(`Pozostałe linki do utratadochodu.pl`, data.otherLinks.length)}
@@ -1006,6 +1215,106 @@
 		border: 0;
 	}
 
+	/* --- Artykuły z bloga: tytuł z datą i opisem, cztery przyciski kanałów --
+	   Własna siatka (bez kolumny adresu i kliknięć): linków jest 4 × liczba
+	   artykułów, więc adresu nie pokazujemy — stoi w podpowiedzi przycisku.
+	   Przyciski obrysowane, nie pełne: dziewięćdziesiąt pełnych przycisków
+	   pod rząd byłoby jedną plamą koloru. */
+	.ul-blog-tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-4);
+		padding: var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.ul-blog-search {
+		flex: 0 1 18rem;
+		min-height: 32px;
+		padding-top: 4px;
+		padding-bottom: 4px;
+		font-size: var(--text-sm);
+	}
+
+	.ul-blog-note {
+		flex: 1 1 16rem;
+		font-size: var(--text-xs);
+		color: var(--color-text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.ul-blog-note .mono {
+		font-size: 1em;
+	}
+
+	.ul-row.ul-blog-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-areas: 'where actions';
+	}
+
+	.ul-blog-title {
+		color: var(--color-text);
+		text-decoration: none;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.ul-blog-title:hover {
+		color: var(--color-primary);
+		text-decoration: underline;
+	}
+
+	.ul-blog-meta time {
+		font-variant-numeric: tabular-nums;
+	}
+
+	.ul-blog-actions {
+		grid-area: actions;
+		display: flex;
+		gap: var(--space-1);
+	}
+
+	/* Stała szerokość: „LinkedIn” → „Zaznaczono” nie przesuwa sąsiadów. */
+	.ul-chan {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.3rem;
+		width: 6.25rem;
+		min-height: 32px;
+		padding: 0 var(--space-1);
+		font-size: var(--text-xs);
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.ul-chan-icon {
+		flex: none;
+		width: 0.875rem;
+		height: 0.875rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		opacity: 0.7;
+	}
+
+	/* Po skopiowaniu: ptaszek i obrys w kolorze powodzenia, napis zostaje w kolorze
+	   tekstu (zielony napis na białym tle byłby za blady do czytania). */
+	.ul-chan.is-done {
+		border-color: var(--color-success);
+	}
+
+	.ul-chan.is-done .ul-chan-icon {
+		stroke: var(--color-success);
+		opacity: 1;
+		stroke-width: 2.25;
+	}
+
 	/* --- Średnia szerokość (okno obok innego, tablet): dwa wiersze --------
 	   Na górze gdzie wkleić i liczba, pod spodem adres (cały, łamany zamiast
 	   ucinania) i przyciski. */
@@ -1038,6 +1347,23 @@
 
 		.ul-hint {
 			white-space: normal;
+		}
+
+		/* Artykuł ma własną siatkę (tytuł | przyciski) i mieści się w jednym
+		   wierszu dłużej niż wiersz zestawu — data i opis zostają w jednej linii. */
+		.ul-blog-row .ul-hint {
+			white-space: nowrap;
+		}
+	}
+
+	/* --- Artykuł węziej: tytuł i data nad przyciskami, nadal po jednej linii -- */
+	@container ul (width < 44rem) {
+		.ul-row.ul-blog-row {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas:
+				'where'
+				'actions';
+			row-gap: var(--space-1);
 		}
 	}
 
@@ -1136,12 +1462,53 @@
 		.ul-jump a {
 			min-height: 36px;
 		}
+
+		/* Artykuł na telefonie: tytuł (do dwóch linii) i data, cztery przyciski
+		   w jednym rzędzie — każdy ok. 78 × 44 px, czyli dość pod palec, a karta
+		   ma wysokość karty linku z zestawu. Opis znika — przy dwudziestu kilku
+		   kartach zjadałby ekran, a tytuł mówi to samo. */
+		.ul-row.ul-blog-row {
+			row-gap: var(--space-2);
+		}
+
+		.ul-blog-title {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			white-space: normal;
+		}
+
+		.ul-blog-desc {
+			display: none;
+		}
+
+		.ul-blog-actions {
+			display: grid;
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			gap: var(--space-1);
+		}
+
+		.ul-chan {
+			width: auto;
+			min-width: 0;
+			min-height: 44px;
+			gap: 0.2rem;
+			padding: 0 2px;
+		}
+
+		.ul-blog-search {
+			flex: 1 1 100%;
+			min-height: 44px;
+			font-size: 16px;
+		}
 	}
 
 	/* Palec zamiast myszy: większe cele także w układzie dwuwierszowym. */
 	@media (pointer: coarse) {
 		.ul-copy,
-		.ul-icon {
+		.ul-icon,
+		.ul-chan {
 			min-height: 44px;
 		}
 	}

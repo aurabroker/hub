@@ -83,7 +83,11 @@ Jeśli trzeba coś dodać, dokładamy na końcu. Nigdy w środku.
 | gwarancje.pro | gwarancje.pro | |
 
 Celowo **nie są** mierzone: `hub.auraexpert.pl` (panel wewnętrzny — jego ruch
-zaśmiecałby statystyki klientów) i inne aplikacje oraz zasoby: `pliki.`,
+zaśmiecałby statystyki klientów), `hub.utratadochodu.pl` (przekierownik krótkich
+linków i prefiksów kanałów marki — odpowiada samymi przekierowaniami, więc jego
+„odsłony” byłyby kliknięciami, które i tak liczy `utm_clicks` albo strona
+docelowa; w danych pojawia się wyłącznie jako referrer i panel składa go przez
+`OWN_REDIRECT_HOSTS`, patrz „Co pokazuje panel”) i inne aplikacje oraz zasoby: `pliki.`,
 `media.` (kubełek R2 z grafikami do maili, sekcja `/media`),
 `wnioski.`, `banery.auraexpert.pl`, `portal.`, `podglad.beautypolisa.eu`,
 `app.gwarancje.pro`, `app.utratadochodu.pl`, `crm.`/`cms.auraconsulting.pl`.
@@ -229,6 +233,21 @@ sekcji na dole. Są rzadko potrzebne, a rozpychały widok.
 **Kanały wylicza `trafficChannel`** w `src/lib/analytics.ts`, po stronie
 serwera, a nie w SQL. To jest decyzja biznesowa (ChatGPT to asystent, nie
 kampania), więc ma być w jednym miejscu i dać się przetestować.
+
+**Nasze krótkie linki nie są źródłem ruchu.** Przeglądarki w aplikacjach
+(LinkedIn, Facebook) podają jako referrer adres krótkiego linku, przez który
+przeszło kliknięcie, więc `hub.utratadochodu.pl` wychodził na trzecie „źródło”
+ruchu Utraty (7 dni do 17.12.2026: 114 odsłon, za google.com). Lista
+`OWN_REDIRECT_HOSTS` w `src/lib/analytics.ts` (dziś `hub.utratadochodu.pl`
+i `hub.auraexpert.pl`) mówi panelowi, że to nasz przekierownik: w kanałach
+decyduje wtedy `utm_*` (bez UTM — wejście bezpośrednie), a w zwiniętej tabeli
+adresów odsyłających te hosty są jednym wierszem „nasze krótkie linki (…)”
+(`topReferrers`) — złożone, nie wyrzucone, żeby suma tabeli zgadzała się
+z ruchem. Gdy w wierszu jest `hub.auraexpert.pl`, nazywa się on „nasze adresy:
+krótkie linki i panel HUB (…)”, bo ten host niesie też kliknięcia z samego
+panelu (dlatego linki z HUB do stron klientów dostają `rel="noreferrer"`). Collector zapisuje referrer bez zmian; to wyłącznie odczyt w panelu,
+więc działa też wstecz, na całej retencji. Nową domenę krótkich linków marki
+(`short_base` serwisu w słownikach UTM) dopisz do tej listy.
 
 ## Cztery pułapki, które psują liczby
 
