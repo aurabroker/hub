@@ -212,6 +212,18 @@ const HTTP_SUCCESS = `blob9 < '400'`;
 const HTTP_ERROR = `blob9 >= '400' AND blob9 <= '599'`;
 
 /**
+ * Wejście, które **doszło** na stronę: odpowiedź 2xx albo 304, bez
+ * przekierowań. Przekierowanie z zachowanym query (np. 308 z /blog/abc na
+ * /blog/abc/, apex → www) daje dwa wiersze z tymi samymi utm_* — oba trafiają
+ * do kolektora, bo ten zapisuje każdą odsłonę bez względu na kod. Bez tego
+ * filtra jedno wejście z kampanii liczyłoby się dwa razy. 304 zostaje, bo to
+ * strona pokazana z pamięci przeglądarki. 4xx/5xx też zostają: ktoś doszedł,
+ * tylko na zepsuty adres — to ma być widać, a nie zniknąć z kampanii.
+ * Porównanie tekstowe, powód przy `HTTP_ERROR`.
+ */
+export const HTTP_LANDED = `(blob9 < '300' OR blob9 > '399' OR blob9 = '304')`;
+
+/**
  * Kafelki: odsłony, średni czas odpowiedzi, udział błędów i botów.
  *
  * Średnia musi być ważona `_sample_interval` — bez tego jedno rzadkie zdarzenie
@@ -338,7 +350,8 @@ export function loadTopBrowsers(win: Window, host: string | null) {
  *
  * To trzeci licznik obok kliknięć krótkich linków i Bitly — mierzy co innego
  * niż tamte i różnica między nimi jest sama w sobie informacją.
- * Wiersze bez `utm_source` to ruch spoza kampanii i nie mają tu czego szukać.
+ * Wiersze bez `utm_source` to ruch spoza kampanii i nie mają tu czego szukać,
+ * a przekierowania nie są wejściem (`HTTP_LANDED`).
  */
 export async function loadCampaigns(
 	win: Window,
@@ -348,7 +361,7 @@ export async function loadCampaigns(
 		`SELECT blob10 AS zrodlo, blob11 AS medium, blob12 AS kampania,
              SUM(_sample_interval) AS wejscia
        FROM ${DATASET}
-       WHERE ${where(win, host, 'pageview')}${WITHOUT_BOTS} AND blob10 != ''
+       WHERE ${where(win, host, 'pageview')}${WITHOUT_BOTS} AND blob10 != '' AND ${HTTP_LANDED}
        GROUP BY zrodlo, medium, kampania ORDER BY wejscia DESC LIMIT ${TOP_LIMIT}`
 	);
 	return rows.map((r) => ({
@@ -379,7 +392,7 @@ export async function loadCampaignEntriesByHost(
 		`SELECT blob1 AS host, blob10 AS zrodlo, blob11 AS medium, blob12 AS kampania,
              SUM(_sample_interval) AS wejscia
        FROM ${DATASET}
-       WHERE ${where(win, null, 'pageview')}${WITHOUT_BOTS} AND blob10 != ''
+       WHERE ${where(win, null, 'pageview')}${WITHOUT_BOTS} AND blob10 != '' AND ${HTTP_LANDED}
        GROUP BY host, zrodlo, medium, kampania ORDER BY wejscia DESC LIMIT 1000`
 	);
 	return rows.map((r) => ({
