@@ -114,10 +114,10 @@ beforeEach(() => {
 });
 
 describe('akcja createMissing', () => {
-	it('pusta baza → 13 wierszy dokładnie jak z generatora', async () => {
+	it('pusta baza → komplet zestawu dokładnie jak z generatora', async () => {
 		const result = await createMissing();
 
-		expect(result.success).toBe(`Utworzono 13 linków z zestawu: ${SET_SLUGS.join(', ')}`);
+		expect(result.success).toBe(`Utworzono 16 linków z zestawu: ${SET_SLUGS.join(', ')}`);
 		expect(result.warning).toBeUndefined();
 		expect(db.inserts.map((r) => r.slug)).toEqual(SET_SLUGS);
 		expect(db.inserts[5]).toEqual({
@@ -276,7 +276,7 @@ describe('load', () => {
 		expect(fb.items.find((i) => i.def.slug === 'fb-dm')?.status).toBe('archived');
 		expect(data.otherLinks.map((l) => l.slug)).toEqual(['reczny1']);
 		expect(data.otherLinks[0].copy_short).toBe('https://hub.utratadochodu.pl/l/reczny1');
-		expect(data.missingCount).toBe(11);
+		expect(data.missingCount).toBe(UTRATA_LINKS.length - 2);
 	});
 
 	describe('skąd kliknięcia — te same kliknięcia, okno i reguła archiwum co generator i raport', () => {
