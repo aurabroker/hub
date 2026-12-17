@@ -2,6 +2,7 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { UTRATA_LINKS } from '$lib/utm-brand-set';
 import { buildBrandSetView, type BrandLinkRow } from '$lib/utm-brand-view';
+import type { BlogArticle } from '$lib/server/blog-articles';
 import { channelMix } from '$lib/utm-charts';
 import Page from './+page.svelte';
 
@@ -29,10 +30,43 @@ function row(slug: string, extra: Partial<BrandLinkRow> = {}): BrandLinkRow {
 
 type Mix = Parameters<typeof channelMix>[0];
 
+type Blog = { articles: BlogArticle[]; error: string | null };
+
+/** Artykuły jak z loadBlogArticles: najnowsze na górze, tytuły z llms.txt. */
+const ARTICLES: BlogArticle[] = [
+	{
+		url: 'https://utratadochodu.pl/blog/narty-snowboard-ubezpieczenie-od-utraty-dochodu/',
+		path: '/blog/narty-snowboard-ubezpieczenie-od-utraty-dochodu/',
+		title: 'Czy prywatne L4 zapłaci po wypadku na nartach lub snowboardzie?',
+		description: 'Tak, jeśli wypadek zdarzył się na wyznaczonej trasie.',
+		lastmod: '2026-12-15T21:31:00.000Z'
+	},
+	{
+		url: 'https://utratadochodu.pl/blog/ciaza-wylaczenie-ubezpieczenie-utraty-dochodu/',
+		path: '/blog/ciaza-wylaczenie-ubezpieczenie-utraty-dochodu/',
+		title: 'Ciąża a ubezpieczenie od utraty dochodu',
+		description: '',
+		lastmod: '2026-11-23T22:07:00.000Z'
+	},
+	{
+		url: 'https://utratadochodu.pl/blog/wypadek-przy-pracy-a-dlugie-l4-co-mowi-zus-i-co-dzieje-sie-po-182-dniach/',
+		path: '/blog/wypadek-przy-pracy-a-dlugie-l4-co-mowi-zus-i-co-dzieje-sie-po-182-dniach/',
+		title: 'Wypadek przy pracy a długie L4. Co mówi ZUS i co dzieje się po 182 dniach',
+		description: 'Wypadek przy pracy rzadko zaczyna się dramatyczną sceną.',
+		lastmod: null
+	}
+];
+
 const COLOR = 'var(--svc-utratadochodu)';
 
 function renderPage(
-	opts: { links?: BrandLinkRow[]; archived?: string[]; shortBase?: string | null; mix?: Mix | null } = {}
+	opts: {
+		links?: BrandLinkRow[];
+		archived?: string[];
+		shortBase?: string | null;
+		mix?: Mix | null;
+		blog?: Blog | Promise<Blog>;
+	} = {}
 ) {
 	const links = opts.links ?? [];
 	const view = buildBrandSetView({
@@ -50,6 +84,7 @@ function renderPage(
 		color: COLOR,
 		channels: opts.mix === null ? null : channelMix(opts.mix ?? []),
 		clicksError: opts.mix === null ? 'Nie udało się wczytać kliknięć do wykresu. timeout' : null,
+		blog: opts.blog ?? { articles: [], error: null },
 		...view
 	};
 	return render(Page, { props: { data, form: null } as never }).body;
@@ -88,13 +123,18 @@ describe('strona UTM — Utrata', () => {
 		expect(html).not.toContain('Długi adres z UTM — skopiuj ręcznie');
 	});
 
-	it('artykuł z bloga: pole adresu nad grupami, bez wierszy, dopóki nic nie wklejono', () => {
+	it('artykuł spoza listy: pole adresu pod listą artykułów, bez wierszy, dopóki nic nie wklejono', () => {
 		expect(html).toContain('id="ul-article-title"');
-		expect(html).toMatch(/<label class="form-label" for="ul-article-url">Wklej adres artykułu z utratadochodu\.pl<\/label>/);
+		expect(plain).toContain('Artykuł spoza listy');
+		expect(html).toMatch(
+			/<label class="form-label" for="ul-article-url">Nie ma go na liście\? Wklej adres artykułu lub strony z utratadochodu\.pl<\/label>/
+		);
 		expect(html).toContain('id="ul-article-url"');
 		expect(plain).toContain('Liczy analityka');
-		// Sekcja stoi przed pierwszą grupą zestawu.
-		expect(html.indexOf('id="ul-article-title"')).toBeLessThan(html.indexOf('id="grupa-instagram"'));
+		// Uzupełnienie listy: tuż pod „Artykułami z bloga”, przed pozostałymi linkami.
+		expect(html.indexOf('id="artykuly"')).toBeLessThan(html.indexOf('id="ul-article-title"'));
+		expect(html.indexOf('id="ul-article-title"')).toBeLessThan(html.indexOf('id="pozostale"'));
+		expect(plain).toContain('Nowy artykuł trafia na listę wyżej najpóźniej po godzinie.');
 		// Pusty input → żadnego linku z prefiksem na stronie.
 		expect(html).not.toContain('id="art-li"');
 	});
@@ -170,6 +210,7 @@ describe('strona UTM — Utrata', () => {
 					color: COLOR,
 					channels: channelMix([]),
 					clicksError: null,
+					blog: { articles: [], error: null },
 					...view
 				},
 				form: null
@@ -268,6 +309,110 @@ describe('strona UTM — Utrata', () => {
 		expect(html).toContain('class="ul-page');
 		expect(html).not.toContain('class="ul-url');
 		expect(html).not.toContain('<details');
+	});
+
+	describe('artykuły z bloga', () => {
+		const withBlog = renderPage({ links: full, blog: { articles: ARTICLES, error: null } });
+		const section = withBlog.slice(withBlog.indexOf('id="artykuly"'), withBlog.indexOf('id="ul-article"'));
+		const rows = section.split('<li class="ul-row ul-blog-row').slice(1);
+
+		it('grupa po zestawie marki, przed pozostałymi linkami; chip skoku z liczbą — pierwszy w rzędzie', () => {
+			expect(withBlog.indexOf('id="grupa-druk"')).toBeLessThan(withBlog.indexOf('id="artykuly"'));
+			expect(withBlog.indexOf('id="artykuly"')).toBeLessThan(withBlog.indexOf('id="pozostale"'));
+			expect(text(section)).toContain('Artykuły z bloga 3');
+			// Spacja przed liczbą naprawdę jest w HTML, nie tylko po zdjęciu znaczników.
+			expect(section).toMatch(/Artykuły z bloga(?:<!--[^>]*-->)* <span class="ul-count[^"]*">3<\/span>/);
+			const nav = withBlog.slice(withBlog.indexOf('<nav class="ul-jump'), withBlog.indexOf('</nav>'));
+			const chip = /<a class="chip-filter[^"]*" href="#artykuly">[\s\S]*?<\/a>/.exec(nav)?.[0] ?? '';
+			expect(text(chip).trim()).toBe('Artykuły z bloga 3');
+			expect(chip).toMatch(/Artykuły z bloga(?:<!--[^>]*-->)* <span class="faint[^"]*">3<\/span>/);
+			// Na telefonie rząd chipów się przewija — artykuły muszą być widać bez przewijania.
+			expect(nav.indexOf('href="#artykuly"')).toBeLessThan(nav.indexOf('href="#grupa-instagram"'));
+		});
+
+		it('pole „Szukaj artykułu” nad wierszami', () => {
+			expect(section).toMatch(/<input[^>]*placeholder="Szukaj artykułu"/);
+			expect(section).toContain('aria-label="Szukaj artykułu"');
+			expect(section.indexOf('Szukaj artykułu')).toBeLessThan(section.indexOf('<li class="ul-row'));
+		});
+
+		it('wiersz na artykuł: tytuł otwiera artykuł w nowej karcie (bez referrera), data zmiany DD.MM.RRRR i opis', () => {
+			expect(rows).toHaveLength(ARTICLES.length);
+			const [first, second, third] = rows;
+			expect(first).toMatch(
+				/<a class="ul-label ul-blog-title[^"]*" href="https:\/\/utratadochodu\.pl\/blog\/narty-snowboard-ubezpieczenie-od-utraty-dochodu\/" target="_blank" rel="noopener noreferrer"/
+			);
+			expect(text(first)).toContain('Czy prywatne L4 zapłaci po wypadku na nartach lub snowboardzie?');
+			// 21:31 UTC to 22:31 w Warszawie — ten sam dzień. To lastmod, więc „zm.”, nie data publikacji.
+			expect(first).toMatch(
+				/<time datetime="2026-12-15T21:31:00\.000Z" title="Ostatnia zmiana artykułu \(z mapy strony\), nie data publikacji"[^>]*>zm\. 15\.12\.2026<\/time>/
+			);
+			expect(text(first)).toContain('zm. 15.12.2026 · Tak, jeśli wypadek zdarzył się na wyznaczonej trasie.');
+			expect(text(section)).toContain('Ostatnio zmienione na górze.');
+			expect(text(section)).not.toContain('Najnowsze na górze');
+			// 22:07 UTC 23 listopada to już 23:07 — nadal 23.11 w Warszawie.
+			expect(text(second)).toContain('23.11.2026');
+			expect(text(second)).not.toContain(' · ');
+			// Bez daty: sam opis, bez kropki na początku.
+			expect(third).not.toContain('<time');
+			expect(text(third)).toContain('Wypadek przy pracy rzadko zaczyna się dramatyczną sceną.');
+			expect(text(third)).not.toContain('· Wypadek przy pracy rzadko');
+		});
+
+		it('cztery przyciski kopiowania na wiersz, z linkami z prefiksem kanału', () => {
+			for (const [i, row] of rows.entries()) {
+				const path = ARTICLES[i].path;
+				const buttons = [
+					...row.matchAll(
+						/<button class="btn btn-ghost ul-chan[^"]*"[^>]*title="Kopiuj link ([^"]+)"[^>]*>[\s\S]*?<span class="ul-chan-label[^"]*">([^<]+)<\/span>/g
+					)
+				];
+				expect(buttons.map((b) => [b[2], b[1]])).toEqual([
+					['LinkedIn', `https://hub.utratadochodu.pl/li${path}`],
+					['Facebook', `https://hub.utratadochodu.pl/fb${path}`],
+					['Instagram', `https://hub.utratadochodu.pl/ig${path}`],
+					['TikTok', `https://hub.utratadochodu.pl/tt${path}`]
+				]);
+				expect(row).toContain(`aria-label="Kopiuj link do artykułu: ${ARTICLES[i].title}"`);
+				// Ikona kopiowania w każdym przycisku — na telefonie nie ma podpowiedzi „Kopiuj link…”.
+				expect(row.match(/<svg class="ul-chan-icon[^"]*"[^>]*aria-hidden="true"/g)).toHaveLength(4);
+			}
+		});
+
+		it('błąd pobrania: spokojna linia z odesłaniem do pola, bez wyszukiwarki i wierszy; reszta strony działa', () => {
+			const failed = renderPage({
+				links: full,
+				blog: { articles: [], error: 'Nie udało się pobrać listy artykułów z utratadochodu.pl (strona nie odpowiedziała w ciągu 5 s).' }
+			});
+			const s = failed.slice(failed.indexOf('id="artykuly"'), failed.indexOf('id="ul-article"'));
+			expect(text(s)).toContain(
+				'Nie udało się pobrać listy artykułów z utratadochodu.pl (strona nie odpowiedziała w ciągu 5 s). Wklej adres w polu Artykuł spoza listy poniżej.'
+			);
+			expect(s).toContain('href="#ul-article"');
+			expect(s).not.toContain('Szukaj artykułu');
+			expect(s).not.toContain('<li');
+			// Bez „0” — to nie znaczy „blog nie ma artykułów”, tylko „nie udało się pobrać”.
+			expect(s).not.toContain('ul-count');
+			expect(text(s)).toContain('Artykuły z bloga Liczy analityka');
+			const nav = failed.slice(failed.indexOf('<nav class="ul-jump'), failed.indexOf('</nav>'));
+			expect(text(/<a class="chip-filter[^"]*" href="#artykuly">[\s\S]*?<\/a>/.exec(nav)?.[0] ?? '').trim()).toBe('Artykuły z bloga');
+			// Zestaw marki dalej ma swoje wiersze.
+			expect(failed).toContain('id="url-id-li-post"');
+		});
+
+		it('pusta lista bez błędu: komunikat o braku artykułów', () => {
+			const empty = text(renderPage({ links: full }));
+			expect(empty).toContain('W mapie strony utratadochodu.pl nie ma żadnych artykułów');
+		});
+
+		it('lista jeszcze w drodze (strumień): sekcja stoi, z „wczytuję…”, reszta strony już jest', () => {
+			const streaming = renderPage({ links: full, blog: new Promise<Blog>(() => {}) });
+			const s = streaming.slice(streaming.indexOf('id="artykuly"'), streaming.indexOf('id="ul-article"'));
+			expect(text(s)).toContain('Wczytuję listę artykułów z utratadochodu.pl…');
+			expect(s).not.toContain('<li');
+			expect(s).not.toContain('ul-count');
+			expect(streaming).toContain('id="url-id-li-post"');
+		});
 	});
 
 	it('bez short_base: ostrzeżenie, adresy HUB', () => {

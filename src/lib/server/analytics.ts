@@ -5,6 +5,7 @@ import {
 	PROBE_PATH_PATTERNS,
 	RANGES,
 	isVitalName,
+	topReferrers,
 	trafficChannel,
 	type Channel,
 	type RangeKey,
@@ -332,9 +333,29 @@ export function loadTopCountries(win: Window, host: string | null) {
 	return loadTop('blob4', win, host, WITHOUT_BOTS, '(nieznany)');
 }
 
-export function loadTopReferrers(win: Window, host: string | null) {
-	// Pusty referrer to wejście bezpośrednie — osobna, nazwana pozycja.
-	return loadTop('blob5', win, host, WITHOUT_BOTS, 'wejścia bezpośrednie');
+/**
+ * Ile hostów referrera pobieramy przed złożeniem naszych przekierowników
+ * w jeden wiersz. Więcej niż TOP_LIMIT, bo złożenie zmienia kolejność:
+ * dwa nasze hosty spoza dziesiątki mogą razem do niej wejść.
+ */
+const REFERRER_FETCH_LIMIT = 100;
+
+/**
+ * Adresy odsyłające. Pusty referrer to wejście bezpośrednie — osobna, nazwana
+ * pozycja; nasze krótkie linki (`OWN_REDIRECT_HOSTS`) to jeden nazwany wiersz,
+ * a nie „źródło” obok google.com. Składanie robi `topReferrers`, po stronie
+ * serwera — dane zapisane przez collector zostają, jakie były.
+ */
+export async function loadTopReferrers(win: Window, host: string | null): Promise<TopRow[]> {
+	const rows = await runQuery(
+		`SELECT blob5 AS pozycja, SUM(_sample_interval) AS odslony
+       FROM ${DATASET} WHERE ${where(win, host, 'pageview')}${WITHOUT_BOTS}
+       GROUP BY pozycja ORDER BY odslony DESC LIMIT ${REFERRER_FETCH_LIMIT}`
+	);
+	return topReferrers(
+		rows.map((r) => ({ host: String(r.pozycja ?? ''), value: num(r.odslony) })),
+		TOP_LIMIT
+	);
 }
 
 export function loadTopDevices(win: Window, host: string | null) {

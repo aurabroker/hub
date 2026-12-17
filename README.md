@@ -437,9 +437,20 @@ https://hub.utratadochodu.pl/li/blog/wypadek-przy-pracy-a-dlugie-l4-co-mowi-zus-
 Ukośnik na końcu zostaje taki, jak w adresie. Gołe `/li` i `/li/` prowadzą na stronę główną
 bez `utm_content`. Parametry z adresu wejścia (np. `fbclid` dopisany przez Facebooka) zostają;
 `utm_source`, `utm_medium` i `utm_campaign` worker nadpisuje, `utm_content` dopisuje tylko,
-gdy go nie ma. Nieznany prefiks → 301 na stronę główną. Na zakładce `/utm/utrata` sekcja
-„Artykuł z bloga” zamienia wklejony adres artykułu na cztery takie linki
-(`brandPrefixLinks` w `src/lib/utm-brand-prefix.ts`, bez zapisu w bazie).
+gdy go nie ma. Nieznany prefiks → 301 na stronę główną. Na zakładce `/utm/utrata` grupa
+„Artykuły z bloga” pokazuje artykuły z mapy strony utratadochodu.pl (ostatnio zmienione na górze,
+z wyszukiwarką po tytule), każdy z czterema przyciskami kopiującymi takie linki, a pole
+„Artykuł spoza listy” tuż pod nią zamienia na nie dowolny wklejony adres z utratadochodu.pl
+(`brandPrefixLinks` w `src/lib/utm-brand-prefix.ts`, bez zapisu w bazie). Listę składa
+`loadBlogArticles` (`src/lib/server/blog-articles.ts`): `sitemap.xml` → indeks → mapy
+podrzędne tylko z https://utratadochodu.pl (najwyżej 5, każda do 2 MB, 5 s na całe wczytanie
+— jeden wspólny termin, nie po 5 s na każde pobranie), tylko adresy `/blog/{jeden-segment}/`,
+tytuły i opisy z `llms.txt` (bez wpisu — tytuł z końcówki adresu). Data przy artykule to
+`lastmod` z mapy, czyli **ostatnia zmiana**, nie publikacja („zm. …”), i po niej idzie
+kolejność. Wynik trzyma Cache API przez godzinę, więc nowy artykuł pojawia się na liście
+najpóźniej po godzinie; do tego czasu jest pole pod listą. `load` nie czeka na listę —
+oddaje ją jako obietnicę, którą SvelteKit dosyła strumieniem, więc wolny albo leżący blog
+nie wstrzymuje zakładki (grupa pokazuje „Wczytuję…”, potem listę albo komunikat).
 
 Gwarancje bezpieczeństwa prefiksów: cel to **zawsze** `https://utratadochodu.pl` — adres
 składamy przez `new URL('https://utratadochodu.pl/')` i przed przekierowaniem sprawdzamy jego

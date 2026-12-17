@@ -1,4 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
+import { loadBlogArticles } from '$lib/server/blog-articles';
 import { adminClient } from '$lib/server/supabase';
 import { shortLinkBaseFor, shortLinkFor } from '$lib/server/utm';
 import { createMissingBrandLinks } from '$lib/server/utm-brand';
@@ -19,8 +20,16 @@ const SET_SLUGS = UTRATA_LINKS.map((d) => d.slug);
 
 type Destination = ShortBaseDestination & { code: string; name: string };
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, fetch }) => {
 	const db = adminClient();
+
+	// Artykuły z mapy strony utratadochodu.pl. Startują od razu, ale strona na
+	// nie NIE czeka: obietnicę oddajemy nieczekaną, a SvelteKit dosyła wynik
+	// strumieniem — przy wolnym albo leżącym blogu zakładka rysuje się od razu,
+	// a grupa „Artykuły z bloga” pokazuje „wczytuję…”. loadBlogArticles nie
+	// rzuca (przy awarii pusta lista i komunikat), ma wspólny limit czasu
+	// i godzinny cache.
+	const blog = loadBlogArticles({ fetch });
 
 	const [
 		{ data: destinationRows, error: destinationsError },
@@ -126,6 +135,11 @@ export const load: PageServerLoad = async ({ url }) => {
 		/** Null, gdy kliknięć nie udało się wczytać (komunikat w clicksError). */
 		channels,
 		clicksError: recent instanceof Error ? recent.message : null,
+		/**
+		 * Artykuły bloga do grupy „Artykuły z bloga” (linki z prefiksem kanału).
+		 * Obietnica, nie wartość — dosyłana strumieniem, patrz wyżej.
+		 */
+		blog,
 		/** Baza krótkich adresów serwisu — do podglądu adresu brakującej pozycji. */
 		shortBase: shortLinkBaseFor(destination, url.origin),
 		...buildBrandSetView({

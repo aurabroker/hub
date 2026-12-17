@@ -245,8 +245,14 @@ describe('load', () => {
 		};
 	}
 
+	/** fetch zdarzenia SvelteKit — domyślnie blog niedostępny (404), jak bez sieci. */
+	let fetchMock: (url: string) => Promise<Response> = async () => new Response('', { status: 404 });
+
 	async function runLoad() {
-		const event = { url: new URL('https://hub.auraexpert.pl/utm/utrata') } as unknown as Parameters<typeof load>[0];
+		const event = {
+			url: new URL('https://hub.auraexpert.pl/utm/utrata'),
+			fetch: (input: RequestInfo | URL) => fetchMock(String(input))
+		} as unknown as Parameters<typeof load>[0];
 		return (await load(event)) as BrandSetView & {
 			destination: { short_base: string | null } | null;
 			shortBase: string;
@@ -372,6 +378,71 @@ describe('load', () => {
 		db.errors.clear();
 		db.errors.set('utm_links', { message: 'timeout' });
 		await expect(runLoad()).rejects.toMatchObject({ status: 500 });
+	});
+
+	describe('artykuły z bloga', () => {
+		afterEach(() => {
+			fetchMock = async () => new Response('', { status: 404 });
+		});
+
+		it('lista z mapy strony przez fetch zdarzenia (event.fetch), z tytułami z llms.txt', async () => {
+			const asked: string[] = [];
+			fetchMock = async (url) => {
+				asked.push(url);
+				if (url === 'https://utratadochodu.pl/sitemap.xml') {
+					return new Response(
+						'<urlset><url><loc>https://utratadochodu.pl/blog/</loc></url>' +
+							'<url><loc>https://utratadochodu.pl/blog/kto-placi-za-l4/</loc><lastmod>2026-08-27T20:29:49.000Z</lastmod></url></urlset>'
+					);
+				}
+				if (url === 'https://utratadochodu.pl/llms.txt') {
+					return new Response('- [Kto płaci za L4?](https://utratadochodu.pl/blog/kto-placi-za-l4/): Opis.');
+				}
+				return new Response('', { status: 404 });
+			};
+			db.destinations = [DEST_UD];
+			const data = (await runLoad()) as unknown as {
+				blog: Promise<{ articles: { title: string; path: string }[]; error: string | null }>;
+			};
+			// Obietnica, nie wartość: SvelteKit dosyła ją strumieniem, strona na nią nie czeka.
+			expect(data.blog).toBeInstanceOf(Promise);
+			const blog = await data.blog;
+			expect(asked).toContain('https://utratadochodu.pl/sitemap.xml');
+			expect(blog.error).toBeNull();
+			expect(blog.articles).toEqual([
+				expect.objectContaining({ path: '/blog/kto-placi-za-l4/', title: 'Kto płaci za L4?' })
+			]);
+		});
+
+		it('blog leży → pusta lista z komunikatem, reszta zakładki bez zmian', async () => {
+			fetchMock = () => Promise.reject(new DOMException('The operation timed out.', 'TimeoutError'));
+			db.destinations = [DEST_UD];
+			db.links = [link('ig-bio')];
+			const data = (await runLoad()) as unknown as BrandSetView & {
+				blog: Promise<{ articles: unknown[]; error: string | null }>;
+			};
+			const blog = await data.blog;
+			expect(blog.articles).toEqual([]);
+			expect(blog.error).toContain('strona nie odpowiedziała');
+			expect(data.groups[0].items[0].link?.copy_short).toBe('https://hub.utratadochodu.pl/l/ig-bio');
+		});
+
+		it('wiszący blog nie wstrzymuje zakładki: load wraca, zanim lista przyjdzie', async () => {
+			const pending: ((r: Response) => void)[] = [];
+			fetchMock = () => new Promise<Response>((resolve) => pending.push(resolve));
+			db.destinations = [DEST_UD];
+			db.links = [link('ig-bio')];
+			const data = (await runLoad()) as unknown as BrandSetView & { blog: Promise<unknown> };
+			expect(data.groups[0].items[0].link?.copy_short).toBe('https://hub.utratadochodu.pl/l/ig-bio');
+			let settled = false;
+			void data.blog.then(() => (settled = true));
+			await Promise.resolve();
+			expect(settled).toBe(false);
+			// Sprzątanie: blog w końcu odpowiada 404 i lista kończy się komunikatem.
+			fetchMock = async () => new Response('', { status: 404 });
+			while (pending.length) pending.shift()!(new Response('', { status: 404 }));
+			await data.blog;
+		});
 	});
 
 	it('serwis bez short_base → adresy HUB, zakładka działa', async () => {
