@@ -323,6 +323,7 @@ obcego** do `crm_companies` — moduł nie zakłada żadnego więzu na tabelach 
 | Własne przekierowanie | `hub.auraexpert.pl/l/{slug}` | HUB, tabela `utm_clicks`, bez limitu |
 | Krótki link marki | `hub.utratadochodu.pl/l/{slug}` — worker `utratadochodu-linki` → HUB | HUB, `utm_clicks` (IP i kraj = workera) |
 | Skrót Bitly | `bit.ly/…` (lub własna domena) | Bitly; do HUB trafiają przyciskiem „Statystyki Bitly” |
+| Prefiks kanału (artykuły z bloga) | `hub.utratadochodu.pl/li/{ścieżka}` — worker sam dokleja `utm_*` | nikt nie liczy kliknięcia — liczy się dopiero **wejście**, w analityce |
 | Pełny adres z `utm_*` | `https://serwis.pl/?utm_source=…` | nikt nie liczy kliknięcia — liczy się dopiero **wejście**, w analityce |
 
 Krótki link Bitly celuje **prosto w adres docelowy**, więc jego kliknięcia nie przechodzą
@@ -392,8 +393,8 @@ i oddaje przeglądarce przekierowanie 302 z HUB. Kliknięcie zapisuje HUB jak do
 (`recordClick`), ale z adresem IP i krajem **workera**, nie odwiedzającego — liczba
 kliknięć jest poprawna, a żaden ekran HUB tych pól dziś nie pokazuje. Nieznany slug
 (404 z HUB) albo awaria HUB → 302 na `https://utratadochodu.pl/` z nagłówkiem
-`X-Linki-Upstream`. Wszystko poza `/l/{slug}` → 301 na stronę główną, metody inne niż
-GET/HEAD → 405. Worker opiera się na obecnym zachowaniu `/l/[slug]/+server.ts`
+`X-Linki-Upstream`. Wszystko poza `/l/{slug}` i prefiksami kanałów (niżej) → 301 na stronę
+główną, metody inne niż GET/HEAD → 405. Worker opiera się na obecnym zachowaniu `/l/[slug]/+server.ts`
 (302 + `location`, 404 dla nieznanego sluga) — zmiana tej trasy wymaga sprawdzenia testu
 `workers/linki-utratadochodu/index.test.ts`.
 
@@ -408,9 +409,69 @@ ze stałym slugiem, nigdy losowym), istniejących nie rusza, a slugów zarchiwiz
 nie odtwarza. Poniżej zestawu są pozostałe linki do utratadochodu.pl z generatora (reklamy,
 maile, posty z `utm_content`).
 
+**Artykuły z bloga — prefiksy kanałów.** Artykułów jest dużo, więc nie zakładamy linku
+per artykuł. Ten sam worker przyjmuje adres `hub.utratadochodu.pl/{prefiks}/{ścieżka}`
+i odsyła 302 na `https://utratadochodu.pl/{ścieżka}` z dopisanymi UTM-ami:
+
+| Prefiks | `utm_source` |
+|---|---|
+| `li` | `linkedin` |
+| `fb` | `facebook` |
+| `ig` | `instagram` |
+| `tt` | `tiktok` |
+
+Zawsze `utm_medium=social`, `utm_campaign=blog`, a `utm_content` to ostatni niepusty
+segment ścieżki (zdekodowany, bez normalizacji — znormalizuje go `slugifyUtm` w kolektorze
+analityki). Kampania jest celowo inna niż `post` z zestawu marki: `li-post` i `fb-post` mają
+już trójkę `linkedin|facebook / social / post`, a raport i analityka grupują właśnie po niej —
+wejścia z prefiksów dopisałyby się do wiersza tamtych krótkich linków i zafałszowały stosunek
+kliknięć do wejść. Przykład:
+
+```
+https://hub.utratadochodu.pl/li/blog/wypadek-przy-pracy-a-dlugie-l4-co-mowi-zus-i-co-dzieje-sie-po-182-dniach/
+→ https://utratadochodu.pl/blog/wypadek-przy-pracy-a-dlugie-l4-co-mowi-zus-i-co-dzieje-sie-po-182-dniach/
+  ?utm_source=linkedin&utm_medium=social&utm_campaign=blog
+  &utm_content=wypadek-przy-pracy-a-dlugie-l4-co-mowi-zus-i-co-dzieje-sie-po-182-dniach
+```
+
+Ukośnik na końcu zostaje taki, jak w adresie. Gołe `/li` i `/li/` prowadzą na stronę główną
+bez `utm_content`. Parametry z adresu wejścia (np. `fbclid` dopisany przez Facebooka) zostają;
+`utm_source`, `utm_medium` i `utm_campaign` worker nadpisuje, `utm_content` dopisuje tylko,
+gdy go nie ma. Nieznany prefiks → 301 na stronę główną. Na zakładce `/utm/utrata` sekcja
+„Artykuł z bloga” zamienia wklejony adres artykułu na cztery takie linki
+(`brandPrefixLinks` w `src/lib/utm-brand-prefix.ts`, bez zapisu w bazie).
+
+Gwarancje bezpieczeństwa prefiksów: cel to **zawsze** `https://utratadochodu.pl` — adres
+składamy przez `new URL('https://utratadochodu.pl/')` i przed przekierowaniem sprawdzamy jego
+origin. Segment ścieżki może zawierać tylko znaki niezarezerwowane (`A–Z a–z 0–9 - . _ ~`)
+i kodowanie procentowe; po zdekodowaniu nie może mieć `/`, `\` ani znaków sterujących
+(CR/LF) i nie może być segmentem `.`/`..`. Pusty segment w środku (`/li//evil.com`, także
+samo `/li//`), `@`,
+`:`, zakodowany CR/LF w query, ścieżka dłuższa niż 512 znaków albo query dłuższe niż
+1024 → 301 na stronę główną. Prefiks nie woła HUB. `/li/../l/x` przeglądarka, Cloudflare
+i parser URL sprowadzają do `/l/x` jeszcze przed workerem — to zwykły krótki link,
+obsłużony jak każdy inny.
+
+Kliknięcia przez prefiksy **nie trafiają do `utm_clicks`** (worker nie woła HUB). Liczy je
+analityka jako **wejścia** z `utm_*` — sekcja „Ruch z kampanii” w `/analityka` i kolumna
+Wejścia w `/utm/raport`, jeden wiersz na źródło (np. `linkedin / social / blog`). Oba widoki
+grupują tylko po źródle, medium i kampanii, więc **nie rozbijają wejść na artykuły**; który
+artykuł czytano, widać po ścieżce w „Najczęściej odwiedzanych stronach”, a w danych
+w `blob13`. Zapisany `utm_content` to `slugifyUtm(końcówka)` ucięte do 64 znaków (`MAX_UTM`
+w kolektorze) — z przykładu wyżej zostaje
+`wypadek-przy-pracy-a-dlugie-l4-co-mowi-zus-i-co-dzieje-sie-po-18`, a artykuły o tych samych
+pierwszych 64 znakach końcówki zleją się w jedną wartość. Limit 120 znaków w workerze dotyczy
+wartości surowej (przed normalizacją, która potrafi ją skrócić) i jest tylko zaporą na
+śmieci w adresie. Podpowiedź przy linkach na `/utm/utrata` pokazuje już wartość zapisaną.
+Wejścia liczą wyłącznie odpowiedzi, które pokazały stronę (bez 3xx poza 304) — link do
+artykułu bez ukośnika na końcu przechodzi przez 308 na wersję z ukośnikiem i bez tego filtra
+liczyłby się dwa razy.
+Mapa prefiksów i reguły ścieżki istnieją w workerze i w `src/lib/utm-brand-prefix.ts`;
+`workers/linki-utratadochodu/prefix-sync.test.ts` pilnuje, żeby się zgadzały.
+
 **Dlaczego nie domena projektu Pages HUB.** Podpięcie `hub.utratadochodu.pl` pod Pages
 wystawiłoby pod domeną marki cały panel administracyjny (logowanie, `/utm`, webhooki).
-Worker przepuszcza wyłącznie `/l/{slug}`.
+Worker przepuszcza do HUB wyłącznie `/l/{slug}`; prefiksy kanałów obsługuje sam, bez HUB.
 
 **Co pokazuje HUB.** Serwis z ustawionym `utm_destinations.short_base` dostaje adres marki
 na liście linków, w przycisku „Krótki” (przed Bitly — skrót Bitly zostaje widoczny na

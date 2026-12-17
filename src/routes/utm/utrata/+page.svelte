@@ -2,6 +2,12 @@
 	import { enhance } from '$app/forms';
 	import { tick } from 'svelte';
 	import { shortLinkUrl, slugifyUtm } from '$lib/utm';
+	import {
+		BRAND_PREFIX_CAMPAIGN,
+		BRAND_PREFIX_MEDIUM,
+		brandPrefixLinks,
+		storedUtmContent
+	} from '$lib/utm-brand-prefix';
 	import type { BrandLinkRow } from '$lib/utm-brand-view';
 	import { clicksWord, fmtCount } from '$lib/utm-charts';
 	import type { ActionData, PageServerData } from './$types';
@@ -109,6 +115,20 @@
 	function splitUrl(url: string): { scheme: string; rest: string } {
 		const m = /^(https?:\/\/)(.*)$/.exec(url);
 		return m ? { scheme: m[1], rest: m[2] } : { scheme: '', rest: url };
+	}
+
+	// --- Artykuł z bloga: linki z prefiksem kanału ---------------------------
+	// Wyłącznie w przeglądarce, bez zapisu: link hub.utratadochodu.pl/{prefiks}/…
+	// rozwiązuje worker, więc nie ma czego tworzyć w bazie.
+	let articleInput = $state('');
+	const article = $derived(articleInput.trim() ? brandPrefixLinks(articleInput) : null);
+	const articleError = $derived(article && !article.ok ? article.error : '');
+
+	/** Podpowiedź pokazuje utm_content tak, jak zapisze go analityka (slug, 64 znaki). */
+	function articleHint(source: string, content: string): string {
+		return [source, BRAND_PREFIX_MEDIUM, BRAND_PREFIX_CAMPAIGN, storedUtmContent(content)]
+			.filter(Boolean)
+			.join(' / ');
 	}
 
 	// --- Kod QR jako PNG (do Canvy, Worda) -----------------------------------
@@ -226,6 +246,76 @@
 			{@render createButton()}
 		</form>
 	{/if}
+
+	<!-- Artykuł z bloga: jeden adres → cztery linki z prefiksem kanału. Nie
+	     trafiają do utm_clicks (worker nie woła HUB), więc zamiast kliknięć
+	     wejścia z nich widać w analityce. -->
+	<section class="ul-group ul-article" aria-labelledby="ul-article-title">
+		<div class="ul-group-head">
+			<h2 class="ul-group-title" id="ul-article-title">Artykuł z bloga</h2>
+			<span class="ul-col-label" title="Wejścia z tych linków widać w Analityce (Ruch z kampanii) i w kolumnie Wejścia raportu UTM — razem dla kampanii, bez podziału na artykuły">
+				Liczy analityka
+			</span>
+		</div>
+		<div class="ul-article-form" class:has-list={article?.ok}>
+			<label class="form-label" for="ul-article-url">Wklej adres artykułu z utratadochodu.pl</label>
+			<input
+				class="form-input mono"
+				id="ul-article-url"
+				type="url"
+				inputmode="url"
+				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
+				placeholder="https://utratadochodu.pl/blog/…"
+				aria-invalid={articleError ? 'true' : undefined}
+				aria-describedby="ul-article-msg"
+				bind:value={articleInput}
+			/>
+			<p class="form-hint" class:form-hint-error={articleError} id="ul-article-msg" aria-live="polite">
+				{#if articleError}
+					{articleError}
+				{:else}
+					Bez zakładania linku: każdy kanał dostaje adres z prefiksem, a UTM dokłada
+					hub.utratadochodu.pl — <span class="mono">utm_campaign={BRAND_PREFIX_CAMPAIGN}</span>,
+					<span class="mono">utm_content</span> = końcówka adresu artykułu.
+				{/if}
+			</p>
+		</div>
+		{#if article?.ok}
+			<ul class="ul-list">
+				{#each article.links as link (link.prefix)}
+					{@const url = splitUrl(link.url)}
+					{@const hint = articleHint(link.source, article.content)}
+					<li class="ul-row">
+						<div class="ul-where">
+							<div class="ul-where-text">
+								<strong class="ul-label">{link.label}</strong>
+								<span class="ul-hint mono" title={hint}>{hint}</span>
+							</div>
+						</div>
+						<span class="ul-link mono" id="art-{link.prefix}" title={link.url}
+							><span class="ul-scheme">{url.scheme}</span>{url.rest}</span
+						>
+						<div class="ul-actions">
+							<button
+								class="btn btn-primary ul-copy"
+								type="button"
+								title="Kopiuj link {link.url}"
+								onclick={() => copy(link.url, 'a' + link.prefix, 'art-' + link.prefix)}
+							>
+								{copyLabel('a' + link.prefix, 'Kopiuj')}
+							</button>
+							<!-- Miejsca po UTM i QR trzymają kolumnę Kopiuj w jednej linii z grupami niżej. -->
+							<span class="ul-icon ul-slot" aria-hidden="true"></span>
+							<span class="ul-icon ul-slot" aria-hidden="true"></span>
+						</div>
+						<span class="ul-num" aria-hidden="true"></span>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
 
 	{#if data.destination}
 		<section class="ul-mix" aria-labelledby="ul-mix-title" style="--svc: {data.color}">
@@ -607,6 +697,27 @@
 		color: var(--color-text-muted);
 	}
 
+	/* --- Artykuł z bloga: pole adresu nad wierszami linków ----------------- */
+	.ul-article-form {
+		padding: var(--space-3) var(--space-4);
+	}
+
+	.ul-article-form.has-list {
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.ul-article-form .form-input {
+		max-width: 40rem;
+	}
+
+	.ul-article-form .form-hint {
+		margin-bottom: 0;
+	}
+
+	.ul-article-form .form-hint .mono {
+		font-size: 1em;
+	}
+
 	.ul-jump {
 		display: flex;
 		flex-wrap: wrap;
@@ -971,6 +1082,14 @@
 		/* Puste miejsce po QR trzyma kolumnę tylko na szerokim ekranie. */
 		.ul-slot {
 			display: none;
+		}
+
+		/* Na telefonie pole na całą szerokość i większe pod palec (iOS nie powiększa
+		   strony przy fokusie dopiero od 16 px). */
+		.ul-article-form .form-input {
+			max-width: none;
+			min-height: 44px;
+			font-size: 16px;
 		}
 
 		.btn-xs {

@@ -88,6 +88,17 @@ describe('strona UTM — Utrata', () => {
 		expect(html).not.toContain('Długi adres z UTM — skopiuj ręcznie');
 	});
 
+	it('artykuł z bloga: pole adresu nad grupami, bez wierszy, dopóki nic nie wklejono', () => {
+		expect(html).toContain('id="ul-article-title"');
+		expect(html).toMatch(/<label class="form-label" for="ul-article-url">Wklej adres artykułu z utratadochodu\.pl<\/label>/);
+		expect(html).toContain('id="ul-article-url"');
+		expect(plain).toContain('Liczy analityka');
+		// Sekcja stoi przed pierwszą grupą zestawu.
+		expect(html.indexOf('id="ul-article-title"')).toBeLessThan(html.indexOf('id="grupa-instagram"'));
+		// Pusty input → żadnego linku z prefiksem na stronie.
+		expect(html).not.toContain('id="art-li"');
+	});
+
 	it('grupy w kolejności, opis i wskazówka pozycji', () => {
 		const order = ['Instagram', 'Facebook', 'TikTok', 'LinkedIn', 'Druk'].map((g) =>
 			html.indexOf(`id="grupa-${g.toLowerCase()}"`)
