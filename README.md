@@ -64,6 +64,7 @@ linki UTM).
 | `/duplicates` | Grupy duplikatów wg e-mail / NIP z akcją „oznacz” (nic nie jest usuwane automatycznie) |
 | `/utm` | **Generator linków UTM** — budowanie otagowanych linków ze słowników, biblioteka linków, krótkie linki `/l/{slug}` z licznikiem kliknięć, kody QR, skracanie w Bitly |
 | `/utm/utrata` | **UTM — Utrata** — gotowe krótkie linki marki `hub.utratadochodu.pl/l/…` do skopiowania (Instagram, Facebook, TikTok, LinkedIn, druk z kodem QR) oraz pozostałe linki do utratadochodu.pl; przycisk „Utwórz brakujące” |
+| `/utm/auraconsulting` | **UTM — Aura Consulting** — zestaw linków marki `ac-…` (LinkedIn, podpis w mailu, wizytówka z kodem QR), strony z mapy auraconsulting.pl z krótkimi linkami LinkedIn i E-mail tworzonymi na żądanie oraz pozostałe linki do auraconsulting.pl |
 | `/utm/slowniki` | Serwisy Aura i kanoniczne wartości `utm_*` |
 | `/utm/raport` | Skuteczność kampanii: kliknięcia (własne + Bitly), wejścia z analityki i leady |
 | `/analityka` | Ruch na serwisach Aura (lista w `CLAUDE.md`): odsłony, kanały, kampanie, Core Web Vitals (opis w `CLAUDE.md`) |
@@ -479,6 +480,31 @@ artykułu bez ukośnika na końcu przechodzi przez 308 na wersję z ukośnikiem 
 liczyłby się dwa razy.
 Mapa prefiksów i reguły ścieżki istnieją w workerze i w `src/lib/utm-brand-prefix.ts`;
 `workers/linki-utratadochodu/prefix-sync.test.ts` pilnuje, żeby się zgadzały.
+
+**Aura Consulting — `/utm/auraconsulting`.** Ta sama zakładka (wspólny komponent
+`src/lib/components/brand-links/BrandLinksPage.svelte` i `load` w
+`src/lib/server/utm-brand-page.ts`), ale bez własnej domeny przekierowań: serwis
+`auraconsulting` nie ma `short_base`, więc adresy to `hub.auraexpert.pl/l/{slug}` — to stan
+normalny, bez ostrzeżenia. Zestaw marki (`AURACONSULTING_LINKS`) ma slugi z prefiksem `ac-`
+(przestrzeń `/l/` jest wspólna, `li-bio` i podobne zajmuje Utrata) i cel
+`https://www.auraconsulting.pl/` — apex odpowiada 301 na www, link od razu na www go omija.
+Sekcja „Strony i artykuły” to strony z mapy strony auraconsulting.pl (`sitemap.xml` →
+`sitemap-index.xml` → `sitemap-pages.xml`, tytuły z `llms.txt`; loader
+`src/lib/server/site-pages.ts` na wspólnym rdzeniu `site-list.ts` z tymi samymi limitami
+i godzinnym cache), bez strony głównej, polityki prywatności, reklamacji i informacji
+o brokerze, po działach: Wiedza, Regulacje, Oferta, Katalog, Inne. Zamiast prefiksów każda
+strona ma dwa przyciski kanałów — **LinkedIn** (`linkedin / social`) i **E-mail**
+(`email / email`), zawsze z kampanią `wiedza` i `utm_content` = końcówka adresu. Gdy strona
+ma już taki link, przycisk go kopiuje; gdy nie — akcja `createPageLink` tworzy zwykły krótki
+link `ac-li-{końcówka}` / `ac-em-{końcówka}` (najwyżej 40 znaków, przy kolizji `-2` … `-9`;
+gdy ta końcówka ma już link do innej strony, `utm_content` i slug biorą całą ścieżkę, np.
+`ac-li-wiedza-oc-zawodowe`), a strona odświeża dane i kopiuje nowy adres. Kliknięcia tych
+linków liczy `utm_clicks` — suma 30 dni stoi przy stronie. Link do strony rozpoznajemy po
+kanale, kampanii `wiedza` i `base_url` tej strony (host bez `www.`, ścieżka bez końcowego
+ukośnika), więc pasują też linki zrobione ręcznie w generatorze; zarchiwizowanego nie
+odtwarzamy (komunikat odsyła do archiwum). Pole „Strona spoza listy” robi to samo dla
+wklejonego adresu z auraconsulting.pl (walidacja `parsePageUrl` w `src/lib/utm-brand-pages.ts`,
+ta sama w przeglądarce i w akcji).
 
 **Dlaczego nie domena projektu Pages HUB.** Podpięcie `hub.utratadochodu.pl` pod Pages
 wystawiłoby pod domeną marki cały panel administracyjny (logowanie, `/utm`, webhooki).

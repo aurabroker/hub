@@ -146,6 +146,27 @@ export function brandPrefixLinks(input: string): BrandPrefixResult {
 }
 
 /**
+ * Artykuł bloga z mapy strony utratadochodu.pl (listę składa
+ * `loadBlogArticles` w $lib/server/blog-articles). Typ stoi tutaj, a nie przy
+ * loaderze, bo używa go też strona w przeglądarce.
+ */
+export interface BlogArticle {
+	/** Kanoniczny adres artykułu (https://utratadochodu.pl/blog/…/). */
+	url: string;
+	/** Ścieżka w postaci z adresu (zakodowana procentowo), od „/”. */
+	path: string;
+	title: string;
+	description: string;
+	/** `lastmod` z mapy strony (ISO) albo null, gdy go nie ma. */
+	lastmod: string | null;
+}
+
+export interface BlogArticlesResult {
+	articles: BlogArticle[];
+	error: string | null;
+}
+
+/**
  * utm_content w postaci, w jakiej zobaczy go analityka (blob13): ta sama
  * normalizacja i to samo cięcie co w kolektorze. Worker przekazuje wartość
  * surową (do 120 znaków), bo normalizacja ma jedno miejsce — kolektor.

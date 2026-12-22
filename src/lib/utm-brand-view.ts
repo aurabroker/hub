@@ -1,9 +1,10 @@
 import type { BrandLinkDef } from '$lib/utm-brand-set';
 
 /**
- * Model widoku zakładki /utm/utrata, bez dostępu do bazy — testowalny wprost.
- * `load` dostarcza linki serwisu (już z krótkim adresem i kliknięciami),
- * a tu dzielimy je na zestaw marki (w kolejności UTRATA_LINKS) i resztę.
+ * Model widoku zakładek linków marki (/utm/utrata, /utm/auraconsulting), bez
+ * dostępu do bazy — testowalny wprost. `load` dostarcza linki serwisu (już
+ * z krótkim adresem i kliknięciami), a tu dzielimy je na zestaw marki
+ * (w kolejności definicji, np. UTRATA_LINKS) i resztę.
  */
 
 /** Link serwisu w postaci potrzebnej zakładce (wycinek utm_links + krótki adres + kliknięcia). */
