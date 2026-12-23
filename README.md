@@ -64,7 +64,7 @@ linki UTM).
 | `/duplicates` | Grupy duplikatów wg e-mail / NIP z akcją „oznacz” (nic nie jest usuwane automatycznie) |
 | `/utm` | **Generator linków UTM** — budowanie otagowanych linków ze słowników, biblioteka linków, krótkie linki `/l/{slug}` z licznikiem kliknięć, kody QR, skracanie w Bitly |
 | `/utm/utrata` | **UTM — Utrata** — gotowe krótkie linki marki `hub.utratadochodu.pl/l/…` do skopiowania (Instagram, Facebook, TikTok, LinkedIn, druk z kodem QR) oraz pozostałe linki do utratadochodu.pl; przycisk „Utwórz brakujące” |
-| `/utm/auraconsulting` | **UTM — Aura Consulting** — zestaw linków marki `ac-…` (LinkedIn, podpis w mailu, wizytówka z kodem QR), strony z mapy auraconsulting.pl z krótkimi linkami LinkedIn i E-mail tworzonymi na żądanie oraz pozostałe linki do auraconsulting.pl |
+| `/utm/auraconsulting` | **UTM — Aura Consulting** — krótkie linki marki `hub.auraconsulting.pl/l/ac-…` (LinkedIn, podpis w mailu, wizytówka z kodem QR), strony z mapy auraconsulting.pl z krótkimi linkami LinkedIn i E-mail tworzonymi na żądanie oraz pozostałe linki do auraconsulting.pl |
 | `/utm/slowniki` | Serwisy Aura i kanoniczne wartości `utm_*` |
 | `/utm/raport` | Skuteczność kampanii: kliknięcia (własne + Bitly), wejścia z analityki i leady |
 | `/analityka` | Ruch na serwisach Aura (lista w `CLAUDE.md`): odsłony, kanały, kampanie, Core Web Vitals (opis w `CLAUDE.md`) |
@@ -322,7 +322,7 @@ obcego** do `crm_companies` — moduł nie zakłada żadnego więzu na tabelach 
 | Droga | Adres | Kto liczy |
 |---|---|---|
 | Własne przekierowanie | `hub.auraexpert.pl/l/{slug}` | HUB, tabela `utm_clicks`, bez limitu |
-| Krótki link marki | `hub.utratadochodu.pl/l/{slug}` — worker `utratadochodu-linki` → HUB | HUB, `utm_clicks` (IP i kraj = workera) |
+| Krótki link marki | `hub.utratadochodu.pl/l/{slug}` — worker `utratadochodu-linki` → HUB; `hub.auraconsulting.pl/l/{slug}` — worker `auraconsulting-linki` → HUB | HUB, `utm_clicks` (IP i kraj = workera) |
 | Skrót Bitly | `bit.ly/…` (lub własna domena) | Bitly; do HUB trafiają przyciskiem „Statystyki Bitly” |
 | Prefiks kanału (artykuły z bloga) | `hub.utratadochodu.pl/li/{ścieżka}` — worker sam dokleja `utm_*` | nikt nie liczy kliknięcia — liczy się dopiero **wejście**, w analityce |
 | Pełny adres z `utm_*` | `https://serwis.pl/?utm_source=…` | nikt nie liczy kliknięcia — liczy się dopiero **wejście**, w analityce |
@@ -384,7 +384,9 @@ komunikatu. Historii nie przepisujemy.
 
 Krótki link `hub.auraexpert.pl/l/{slug}` niesie obcą dla klienta domenę. Linki do
 utratadochodu.pl (bio na Instagramie, relacje, ulotki, QR) mają postać
-`https://hub.utratadochodu.pl/l/{slug}`.
+`https://hub.utratadochodu.pl/l/{slug}`, a do auraconsulting.pl (LinkedIn, podpis w mailu,
+wizytówka) — `https://hub.auraconsulting.pl/l/{slug}` (worker `auraconsulting-linki`,
+opis w „Aura Consulting — `/utm/auraconsulting`” niżej).
 
 **Jak działa.** Adres `hub.utratadochodu.pl` obsługuje osobny worker `utratadochodu-linki`
 (kod w `workers/linki-utratadochodu/`, domena własna Workera). Worker niczego nie
@@ -483,9 +485,12 @@ Mapa prefiksów i reguły ścieżki istnieją w workerze i w `src/lib/utm-brand-
 
 **Aura Consulting — `/utm/auraconsulting`.** Ta sama zakładka (wspólny komponent
 `src/lib/components/brand-links/BrandLinksPage.svelte` i `load` w
-`src/lib/server/utm-brand-page.ts`), ale bez własnej domeny przekierowań: serwis
-`auraconsulting` nie ma `short_base`, więc adresy to `hub.auraexpert.pl/l/{slug}` — to stan
-normalny, bez ostrzeżenia. Zestaw marki (`AURACONSULTING_LINKS`) ma slugi z prefiksem `ac-`
+`src/lib/server/utm-brand-page.ts`). Adresy niosą domenę marki:
+`hub.auraconsulting.pl/l/{slug}` (`short_base` serwisu `auraconsulting`, worker
+`auraconsulting-linki` w `workers/linki-auraconsulting/` — ta sama logika co worker Utraty,
+bez prefiksów kanałów; wszystko poza `/l/{slug}` → 301 na `https://www.auraconsulting.pl/`).
+Trasa kolektora analityki `*.auraconsulting.pl/*` obejmuje też ten host, ale kolektor
+przepuszcza go bez zapisu (nie ma go w `MEASURED_HOSTS`). Zestaw marki (`AURACONSULTING_LINKS`) ma slugi z prefiksem `ac-`
 (przestrzeń `/l/` jest wspólna, `li-bio` i podobne zajmuje Utrata) i cel
 `https://www.auraconsulting.pl/` — apex odpowiada 301 na www, link od razu na www go omija.
 Sekcja „Strony i artykuły” to strony z mapy strony auraconsulting.pl (`sitemap.xml` →

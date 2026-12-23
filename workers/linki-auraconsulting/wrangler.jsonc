@@ -1,0 +1,12 @@
+{
+	"name": "auraconsulting-linki",
+	"main": "index.js",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": false,
+	// Workers Logs: worker loguje tylko przekierowania awaryjne (slug + status HUB).
+	"observability": { "enabled": true, "head_sampling_rate": 1 },
+	// Domena własna: Cloudflare sam zakłada rekord DNS i certyfikat (wygrywa
+	// z rekordem *.auraconsulting.pl). Trasa kolektora `*.auraconsulting.pl/*`
+	// też obejmuje ten host, ale kolektor przepuszcza go bez zapisu.
+	"routes": [{ "pattern": "hub.auraconsulting.pl", "custom_domain": true }]
+}

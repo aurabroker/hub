@@ -2,10 +2,10 @@
  * Strony auraconsulting.pl z gotowymi krótkimi linkami — zakładka
  * /utm/auraconsulting, sekcja „Strony i artykuły”.
  *
- * Inaczej niż u Utraty (prefiksy kanałów rozwiązywane przez worker) Aura
- * Consulting nie ma własnej domeny przekierowań, więc każda strona dostaje
- * zwykły krótki link HUB `hub.auraexpert.pl/l/{slug}`, tworzony na żądanie
- * pierwszym kliknięciem kanału. Dzięki temu kliknięcia trafiają do
+ * Inaczej niż u Utraty (prefiksy kanałów rozwiązywane przez worker) każda
+ * strona dostaje zwykły krótki link `hub.auraconsulting.pl/l/{slug}`
+ * (domena marki przed /l/ w HUB), tworzony na żądanie pierwszym kliknięciem
+ * kanału. Dzięki temu kliknięcia trafiają do
  * `utm_clicks` i widać je przy stronie.
  *
  * Czyste funkcje bez dostępu do bazy — używa ich serwer (load, akcja

@@ -16,8 +16,8 @@ function row(slug: string, extra: Partial<BrandLinkRow> = {}): BrandLinkRow {
 		slug,
 		label: `AC — ${slug}`,
 		final_url: `${SITE}/?utm_source=linkedin&utm_medium=social&utm_campaign=${slug}`,
-		short_link: `https://hub.auraexpert.pl/l/${slug}`,
-		copy_short: `https://hub.auraexpert.pl/l/${slug}`,
+		short_link: `https://hub.auraconsulting.pl/l/${slug}`,
+		copy_short: `https://hub.auraconsulting.pl/l/${slug}`,
 		brand_short: false,
 		utm_source: 'linkedin',
 		utm_medium: 'social',
@@ -79,6 +79,7 @@ function renderPage(
 		mix?: Parameters<typeof channelMix>[0] | null;
 		form?: unknown;
 		destination?: boolean;
+		shortBase?: string | null;
 	} = {}
 ) {
 	const links = opts.links ?? AURACONSULTING_LINKS.map((d) => row(d.slug, { clicks_30d: 1 }));
@@ -91,8 +92,12 @@ function renderPage(
 		destination:
 			opts.destination === false
 				? null
-				: { name: 'Aura Consulting', base_url: 'https://auraconsulting.pl', short_base: null },
-		shortBase: 'https://hub.auraexpert.pl',
+				: {
+						name: 'Aura Consulting',
+						base_url: 'https://auraconsulting.pl',
+						short_base: opts.shortBase === undefined ? 'https://hub.auraconsulting.pl' : opts.shortBase
+					},
+		shortBase: opts.shortBase === null ? 'https://hub.auraexpert.pl' : (opts.shortBase ?? 'https://hub.auraconsulting.pl'),
 		color: COLOR,
 		channels: opts.mix === null ? null : channelMix(opts.mix ?? []),
 		clicksError: opts.mix === null ? 'Nie udało się wczytać kliknięć do wykresu. timeout' : null,
@@ -128,9 +133,16 @@ describe('strona UTM — Aura Consulting', () => {
 		expect(html).not.toContain('Liczy analityka');
 	});
 
-	it('brak short_base to stan normalny: bez ostrzeżenia, adresy hub.auraexpert.pl', () => {
+	it('adresy z domeny marki hub.auraconsulting.pl, bez ostrzeżenia o short_base', () => {
 		expect(plain).not.toContain('nie ma domeny krótkich linków');
-		expect(html).toMatch(/>https:\/\/<\/span>hub\.auraexpert\.pl\/l\/ac-li-bio</);
+		expect(html).toMatch(/>https:\/\/<\/span>hub\.auraconsulting\.pl\/l\/ac-li-bio</);
+		expect(html).not.toContain('hub.auraexpert.pl/l/');
+	});
+
+	it('brak short_base → ostrzeżenie, że adresy idą przez HUB zamiast hub.auraconsulting.pl', () => {
+		const noBase = text(renderPage({ shortBase: null }).body);
+		expect(noBase).toContain('nie ma domeny krótkich linków');
+		expect(noBase).toContain('zamiast hub.auraconsulting.pl');
 	});
 
 	it('zestaw marki: LinkedIn (6), E-mail (1), Druk (1) z kodem QR', () => {
@@ -145,9 +157,9 @@ describe('strona UTM — Aura Consulting', () => {
 		expect(text(druk)).toContain('Pobierz PNG');
 	});
 
-	it('brakująca pozycja zestawu: „Powstanie jako hub.auraexpert.pl/l/ac-…” i przycisk tworzenia', () => {
+	it('brakująca pozycja zestawu: „Powstanie jako hub.auraconsulting.pl/l/ac-…” i przycisk tworzenia', () => {
 		const partial = renderPage({ links: [row('ac-li-bio')] }).body;
-		expect(text(partial)).toContain('Powstanie jako hub.auraexpert.pl/l/ac-email-podpis');
+		expect(text(partial)).toContain('Powstanie jako hub.auraconsulting.pl/l/ac-email-podpis');
 		expect(text(partial)).toContain(`Utwórz brakujące (${AURACONSULTING_LINKS.length - 1})`);
 	});
 
@@ -180,7 +192,7 @@ describe('strona UTM — Aura Consulting', () => {
 			const s = withOlder.slice(withOlder.indexOf('id="strony"'), withOlder.indexOf('id="ul-page"'));
 			const [oc] = s.split('<li class="ul-row ul-blog-row ul-page-row').slice(1);
 			expect(oc).toMatch(/title="Kliknięcia 30 dni — LinkedIn: 27 \(2 linki\)"[^>]*>\s*27\s*</);
-			expect(oc).toContain('title="Kopiuj https://hub.auraexpert.pl/l/ac-li-oc-programisty-b2b — kliknięcia 30 dni: 27"');
+			expect(oc).toContain('title="Kopiuj https://hub.auraconsulting.pl/l/ac-li-oc-programisty-b2b — kliknięcia 30 dni: 27"');
 			expect(oc).not.toContain('ac-li-oc-stary');
 		});
 
@@ -200,7 +212,7 @@ describe('strona UTM — Aura Consulting', () => {
 			const [oc, llm] = rows;
 			// LinkedIn strony OC programisty: link istnieje — przycisk kopiuje go (z kliknięciami w podpowiedzi).
 			expect(oc).toMatch(
-				/<button class="btn btn-ghost ul-chan[^"]*" type="button" title="Kopiuj https:\/\/hub\.auraexpert\.pl\/l\/ac-li-oc-programisty-b2b — kliknięcia 30 dni: 7"[^>]*>[\s\S]*?<span class="ul-chan-label[^"]*">LinkedIn<\/span>/
+				/<button class="btn btn-ghost ul-chan[^"]*" type="button" title="Kopiuj https:\/\/hub\.auraconsulting\.pl\/l\/ac-li-oc-programisty-b2b — kliknięcia 30 dni: 7"[^>]*>[\s\S]*?<span class="ul-chan-label[^"]*">LinkedIn<\/span>/
 			);
 			// E-mail tej samej strony: jeszcze nie ma — formularz z adresem strony i kanałem.
 			const forms = [...oc.matchAll(/<form class="ul-chan-form[^"]*" method="POST" action="\?\/createPageLink">([\s\S]*?)<\/form>/g)];
@@ -219,7 +231,7 @@ describe('strona UTM — Aura Consulting', () => {
 
 		it('pole „Szukaj strony” i opis adresu krótkiego linku', () => {
 			expect(section).toMatch(/<input[^>]*placeholder="Szukaj strony"/);
-			expect(text(section)).toContain('hub.auraexpert.pl/l/ac-li-…');
+			expect(text(section)).toContain('hub.auraconsulting.pl/l/ac-li-…');
 		});
 
 		it('lista w drodze: „Wczytuję…”, reszta strony już jest', () => {
@@ -284,14 +296,14 @@ describe('strona UTM — Aura Consulting', () => {
 					pageLink: {
 						url: `${SITE}/wiedza/llmjacking/`,
 						channel: 'em',
-						short: 'https://hub.auraexpert.pl/l/ac-em-llmjacking',
+						short: 'https://hub.auraconsulting.pl/l/ac-em-llmjacking',
 						slug: 'ac-em-llmjacking',
 						created: true
 					}
 				}
 			}).body
 		);
-		expect(after).toContain('Utworzono link https://hub.auraexpert.pl/l/ac-em-llmjacking — skopiuj go z wiersza strony.');
+		expect(after).toContain('Utworzono link https://hub.auraconsulting.pl/l/ac-em-llmjacking — skopiuj go z wiersza strony.');
 		const error = text(renderPage({ form: { error: 'Link LinkedIn do tej strony jest zarchiwizowany' } }).body);
 		expect(error).toContain('Link LinkedIn do tej strony jest zarchiwizowany');
 	});

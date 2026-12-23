@@ -57,8 +57,9 @@ export function brandLinkLabel(def: Pick<BrandLinkDef, 'group' | 'label'>, prefi
 // --- Aura Consulting (/utm/auraconsulting) -----------------------------------
 
 /**
- * Zestaw linków marki Aura Consulting. Serwis nie ma własnej domeny krótkich
- * linków (short_base), więc adresy to hub.auraexpert.pl/l/{slug}.
+ * Zestaw linków marki Aura Consulting. Adresy niosą domenę marki:
+ * hub.auraconsulting.pl/l/{slug} (short_base serwisu, worker
+ * `auraconsulting-linki` w workers/linki-auraconsulting/).
  *
  * Przestrzeń slugów /l/ jest wspólna dla wszystkich marek — `li-bio` i inne
  * końcówki zajmuje już zestaw Utraty — stąd prefiks `ac-`. Te same zasady co

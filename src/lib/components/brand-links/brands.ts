@@ -51,8 +51,9 @@ export interface BrandLinksBrand {
 	generatorHint: string;
 	/**
 	 * Czy serwis powinien mieć domenę krótkich linków (short_base). Bez niej
-	 * zakładka ostrzega, że adresy idą przez HUB. Marka bez własnej domeny
-	 * przekierowań (Aura Consulting) ma adresy HUB z założenia — bez ostrzeżenia.
+	 * zakładka ostrzega, że adresy idą przez HUB. Obie marki mają własną
+	 * domenę (hub.utratadochodu.pl, hub.auraconsulting.pl); `false` zostaje
+	 * dla marki, której adresy HUB są stanem docelowym.
 	 */
 	expectsShortBase: boolean;
 	/** Domena krótkich linków marki — do treści ostrzeżenia. */
@@ -89,7 +90,7 @@ export const AURACONSULTING_BRAND: BrandLinksBrand = {
 		'Kopiuj link z wiersza, który pasuje do miejsca wklejenia. Krótki link sam przekierowuje na stronę z parametrami UTM i liczy kliknięcia.',
 	generatorHint:
 		'Post albo mail o konkretnej stronie? Kliknij kanał przy stronie w sekcji „Strony i artykuły”. Inny wariant zrobisz w',
-	expectsShortBase: false,
-	shortHost: 'hub.auraexpert.pl',
+	expectsShortBase: true,
+	shortHost: 'hub.auraconsulting.pl',
 	mode: 'short'
 };

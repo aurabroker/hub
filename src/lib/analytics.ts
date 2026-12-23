@@ -146,7 +146,7 @@ export type Channel = (typeof CHANNELS)[number];
  * stronę klienta to ruch wewnętrzny, więc tym bardziej nie jest poleceniem.
  * Dlatego wiersz z tym hostem nie nazywa się samymi „krótkimi linkami”.
  */
-export const OWN_REDIRECT_HOSTS = ['hub.utratadochodu.pl', 'hub.auraexpert.pl'] as const;
+export const OWN_REDIRECT_HOSTS = ['hub.utratadochodu.pl', 'hub.auraconsulting.pl', 'hub.auraexpert.pl'] as const;
 
 /** Host panelu HUB — wśród `OWN_REDIRECT_HOSTS`, ale niesie też kliknięcia z panelu. */
 const HUB_PANEL_HOST = 'hub.auraexpert.pl';
