@@ -7,14 +7,16 @@ import {
 } from '$lib/utm-brand-set';
 
 /**
- * Tworzenie brakujących linków zestawu marki (/utm/utrata). Wiersz powstaje
- * tak samo jak w akcji `create` generatora, ale ze stałym slugiem z definicji
- * — nigdy losowym: adres z zestawu ma być ten sam w bio, w relacji i na ulotce.
+ * Tworzenie brakujących linków zestawu marki (/utm/utrata, /utm/auraconsulting).
+ * Wiersz powstaje tak samo jak w akcji `create` generatora, ale ze stałym
+ * slugiem z definicji — nigdy losowym: adres z zestawu ma być ten sam w bio,
+ * w relacji i na ulotce.
  */
 
-type PostgrestErrorLike = { code?: string; message?: string; details?: string };
+export type PostgrestErrorLike = { code?: string; message?: string; details?: string };
 
-function violates(error: PostgrestErrorLike, constraint: string): boolean {
+/** 23505 na konkretnym więzie — dwa unikalne indeksy utm_links dają ten sam kod. */
+export function violates(error: PostgrestErrorLike, constraint: string): boolean {
 	if (error.code !== '23505') return false;
 	return `${error.message ?? ''} ${error.details ?? ''}`.includes(constraint);
 }
@@ -35,7 +37,17 @@ export type CreateMissingResult =
 
 export async function createMissingBrandLinks(
 	db: SupabaseClient,
-	opts: { defs: readonly BrandLinkDef[]; destinationCode: string; userId: string | null }
+	opts: {
+		defs: readonly BrandLinkDef[];
+		destinationCode: string;
+		userId: string | null;
+		/** Prefiks nazwy linku (brandLinkLabel); domyślnie „UD”. */
+		labelPrefix?: string;
+		/** Notatka przy linku; domyślnie BRAND_SET_NOTES (zestaw Utraty). */
+		notes?: string;
+		/** Adres docelowy zamiast base_url serwisu ze słowników (np. od razu z www). */
+		baseUrl?: string;
+	}
 ): Promise<CreateMissingResult> {
 	// Wszystkie serwisy, nie tylko docelowy: link ręczny (bez destination_id)
 	// przypisujemy po hoście tak jak w load — destinationForLink.
@@ -76,7 +88,7 @@ export async function createMissingBrandLinks(
 		])
 	);
 
-	const baseUrl = destination.base_url as string;
+	const baseUrl = opts.baseUrl ?? (destination.base_url as string);
 	for (const def of opts.defs) {
 		const row = known.get(def.slug);
 		if (row) {
@@ -90,7 +102,7 @@ export async function createMissingBrandLinks(
 		const parts = { source: def.source, medium: def.medium, campaign: def.campaign };
 		const n = normalizeUtmParts(parts);
 		const { error } = await db.from('utm_links').insert({
-			label: brandLinkLabel(def),
+			label: brandLinkLabel(def, opts.labelPrefix),
 			destination_id: destination.id,
 			base_url: baseUrl,
 			utm_source: n.source,
@@ -101,7 +113,7 @@ export async function createMissingBrandLinks(
 			extra_params: n.extra,
 			final_url: buildUtmUrl(baseUrl, parts),
 			category_id: null,
-			notes: BRAND_SET_NOTES,
+			notes: opts.notes ?? BRAND_SET_NOTES,
 			created_by: opts.userId,
 			slug: def.slug
 		});

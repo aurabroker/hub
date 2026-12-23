@@ -47,6 +47,7 @@
 				{ href: '/categories', title: 'Kategorie', icon: '☰' },
 				{ href: '/utm', title: 'UTM — generator', icon: '⚯' },
 				{ href: '/utm/utrata', title: 'UTM — Utrata', icon: '⇢' },
+				{ href: '/utm/auraconsulting', title: 'UTM — Aura Consulting', icon: '⇢' },
 				{ href: '/utm/raport', title: 'UTM — raport', icon: '◈' }
 			]
 		}
