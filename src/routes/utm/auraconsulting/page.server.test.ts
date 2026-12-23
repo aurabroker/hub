@@ -131,7 +131,7 @@ vi.mock('$env/dynamic/private', () => ({ env: {} }));
 const { actions, load } = await import('./+page.server');
 
 const SITE = 'https://www.auraconsulting.pl';
-const DEST_AC = { id: 'dest-ac', code: 'auraconsulting', name: 'Aura Consulting', base_url: 'https://auraconsulting.pl', short_base: null };
+const DEST_AC = { id: 'dest-ac', code: 'auraconsulting', name: 'Aura Consulting', base_url: 'https://auraconsulting.pl', short_base: 'https://hub.auraconsulting.pl' };
 const DEST_UD = { id: 'dest-ud', code: 'utratadochodu', name: 'Utrata Dochodu', base_url: 'https://utratadochodu.pl', short_base: 'https://hub.utratadochodu.pl' };
 
 /** Link w bazie (pełny wiersz utm_links). */
@@ -293,12 +293,12 @@ describe('load', () => {
 		fetchMock = async (url) => (ROUTES[url] ? new Response(ROUTES[url]) : new Response('', { status: 404 }));
 	});
 
-	it('kształt danych: zestaw AC, adresy hub.auraexpert.pl, kolor serwisu, lista stron strumieniem', async () => {
+	it('kształt danych: zestaw AC, adresy hub.auraconsulting.pl, kolor serwisu, lista stron strumieniem', async () => {
 		db.links = [link('ac-li-bio', { utm_campaign: 'bio' })];
 		const data = await runLoad();
 		expect(data.color).toBe('var(--svc-auraconsulting)');
-		expect(data.destination?.short_base).toBeNull();
-		expect(data.shortBase).toBe('https://hub.auraexpert.pl');
+		expect(data.destination?.short_base).toBe('https://hub.auraconsulting.pl');
+		expect(data.shortBase).toBe('https://hub.auraconsulting.pl');
 		expect(data.groups.map((g) => [g.name, g.items.length])).toEqual([
 			['LinkedIn', 6],
 			['E-mail', 1],
@@ -306,7 +306,7 @@ describe('load', () => {
 		]);
 		const bio = data.groups[0].items[0];
 		expect(bio.status).toBe('ok');
-		expect(bio.link?.copy_short).toBe('https://hub.auraexpert.pl/l/ac-li-bio');
+		expect(bio.link?.copy_short).toBe('https://hub.auraconsulting.pl/l/ac-li-bio');
 		expect(data.missingCount).toBe(7);
 		expect(data.pages).toBeInstanceOf(Promise);
 		const pages = await data.pages;
@@ -331,7 +331,7 @@ describe('load', () => {
 		expect(data.pageLinks[0]).toMatchObject({
 			path: '/wiedza/oc-programisty-b2b/',
 			channel: 'li',
-			link: { slug: 'ac-li-oc-programisty-b2b', copy_short: 'https://hub.auraexpert.pl/l/ac-li-oc-programisty-b2b', clicks_7d: 3 }
+			link: { slug: 'ac-li-oc-programisty-b2b', copy_short: 'https://hub.auraconsulting.pl/l/ac-li-oc-programisty-b2b', clicks_7d: 3 }
 		});
 		expect(data.otherLinks.map((l) => l.slug)).toEqual(['ac-ads', 'ac-li-glowna']);
 
@@ -394,7 +394,7 @@ describe('akcja createPageLink', () => {
 		expect(result.pageLink).toEqual({
 			url: `${SITE}/wiedza/llmjacking/`,
 			channel: 'em',
-			short: 'https://hub.auraexpert.pl/l/ac-em-llmjacking',
+			short: 'https://hub.auraconsulting.pl/l/ac-em-llmjacking',
 			slug: 'ac-em-llmjacking',
 			created: true
 		});
@@ -435,7 +435,7 @@ describe('akcja createPageLink', () => {
 		expect(result.pageLink).toEqual({
 			url: `${SITE}/wiedza/oc-programisty-b2b/`,
 			channel: 'li',
-			short: 'https://hub.auraexpert.pl/l/ac-li-oc-programisty-b2b',
+			short: 'https://hub.auraconsulting.pl/l/ac-li-oc-programisty-b2b',
 			slug: 'ac-li-oc-programisty-b2b',
 			created: false
 		});
@@ -502,7 +502,7 @@ describe('akcja createPageLink', () => {
 		expect(result.pageLink).toEqual({
 			url: `${SITE}/wiedza/llmjacking/`,
 			channel: 'li',
-			short: 'https://hub.auraexpert.pl/l/ac-li-llm-inny',
+			short: 'https://hub.auraconsulting.pl/l/ac-li-llm-inny',
 			slug: 'ac-li-llm-inny',
 			created: false
 		});
